@@ -364,7 +364,6 @@ static GtkWidget *editor_panel(void) {
     ui.copy = button(bar, "copy", "Копировать", "flat");
     ui.edit = gtk_text_view_new();
     gtk_widget_set_name(ui.edit, "code");
-    gtk_drag_dest_unset(ui.edit);
     GtkTextView *view = GTK_TEXT_VIEW(ui.edit);
     gtk_text_view_set_monospace(view, TRUE);
     gtk_text_view_set_left_margin(view, 18);

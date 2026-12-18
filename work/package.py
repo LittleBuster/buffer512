@@ -26,7 +26,7 @@ def run(*args):
 
 
 def minimum(binary):
-    run('lipo', '-verify_arch', 'arm64', binary)
+    run('lipo', binary, '-verify_arch', 'arm64')
     loads = sp.check_output(['otool', '-arch', 'arm64', '-L', binary], text=True)
     for line in loads.splitlines()[1:]:
         dep = line.split(' (compatibility')[0].strip()
