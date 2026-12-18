@@ -1,0 +1,85 @@
+const fs=require('node:fs'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process'),assert=require('node:assert/strict');
+const {setTimeout: wait}=require('node:timers/promises');
+const work=__dirname;
+const temp=fs.mkdtempSync(path.join(work,'mock-board-'));
+process.on('exit',()=>fs.rmSync(temp,{force:true,recursive:true}));
+// Test the exact artifact downloaded by users, including executable bits and signature.
+const bundle=path.join(temp,'Буфер 512.app'),root=path.join(bundle,'Contents');
+execFileSync('ditto',['-x','-k',path.join(work,'../outputs/Clip512-macOS-arm64.zip'),temp]);
+execFileSync('codesign',['--verify','--strict','--deep',bundle]);
+const version=fs.readFileSync(path.join(work,'../VERSION'),'utf8').trim();
+assert.equal(execFileSync('plutil',['-extract','CFBundleShortVersionString','raw','-o','-',path.join(root,'Info.plist')],{encoding:'utf8'}).trim(),version);
+assert.ok(fs.statSync(path.join(root,'Resources','Licenses','Node.js.txt')).size>1000);
+assert.match(execFileSync(path.join(root,'MacOS','node'),['--version'],{encoding:'utf8',env:{HOME:temp,PATH:temp}}),/^v24\./);
+const board=path.join(temp,'board');
+fs.writeFileSync(board,'empty');
+const platformShim=path.join(temp,'simulate-linux.cjs');
+fs.writeFileSync(platformShim,"Object.defineProperty(process,'platform',{value:'linux'});");
+const generated=path.join(work,'../outputs/clip512.cjs');
+assert.ok(fs.readFileSync(generated).equals(fs.readFileSync(path.join(root,'Resources','clip512.cjs'))));
+for(const [cmd,prog] of Object.entries({pbpaste:'/usr/bin/head -c 500 "$BOARD"',pbcopy:'/bin/cat > "$BOARD.tmp" && /bin/mv "$BOARD.tmp" "$BOARD"',xclip:'case "$*" in *-o) /bin/cat "$BOARD";; *) /bin/cat > "$BOARD.tmp" && /bin/mv "$BOARD.tmp" "$BOARD";; esac'})){
+ fs.writeFileSync(path.join(temp,cmd),'#!/bin/sh\n'+prog+'\n',{mode:0o700});
+}
+function start(node, file, backend){
+ const role=backend==='xclip'?['--require',platformShim]:[];
+ const c=spawn(node,[...role,file,'--embedded'],{env:{HOME:temp,PATH:temp,BOARD:board,CLIP512_BACKEND:backend},stdio:['pipe','pipe','inherit']});
+ let seq=0,buf='';
+ let load;const ready=new Promise(r=>load=r);
+ const pending=new Map();
+ c.stdout.setEncoding('utf8').on('data',chunk=>{
+  const parts=(buf+chunk).split('\n');buf=parts.pop();
+  for(const piece of parts){
+   const msg=JSON.parse(piece);
+   if(msg.html){assert.ok(msg.html.includes('window.clipReply')&&msg.html.includes('Тест буфера'));load();continue}
+   pending.get(msg.seq)(msg);pending.delete(msg.seq);
+  }
+ });
+ async function run(action,text){
+   await ready;
+   return new Promise(resolve=>{
+    pending.set(++seq,resolve);
+    c.stdin.write(JSON.stringify({seq,action,text})+'\n');
+   });
+ }
+ return {run,finish:()=>c.stdin.end()};
+}
+(async()=>{
+ const a=start(path.join(root,'MacOS','node'),path.join(root,'Resources','clip512.cjs'),'pbcopy');
+ const b=start(process.execPath,path.join(work,'../outputs/clip512.cjs'),'xclip');
+ const timeout=setTimeout(()=>{console.error('timeout');process.exit(1)},90000);
+ try {
+   for(const peer of [a,b])assert.equal((await peer.run('test')).phase,'testing');
+   for(let i=0;i<600;i++){
+    await wait(60);
+    const states=await Promise.all([a.run('state'),b.run('state')]);
+    for(const s of states)assert.notEqual(s.phase,'error',s.message);
+    if(states.every(s=>s.phase==='done'))break;
+   }
+   const ma=await a.run('state'),ub=await b.run('state');
+   for(const s of [ma,ub]){
+    assert.equal(s.phase,'done',s.message);assert.ok(s.persisted);
+    assert.equal(s.profile.up.bytes,500);assert.equal(s.profile.down.bytes,65536);
+   }
+   assert.deepEqual(ma.profile,ub.profile);
+   console.log('Packaged calibration using two independent processes',ma.profile);
+   const sample=fs.readFileSync(path.join(work,'protocol.cjs'),'utf8')+'\u2028\u2029\r\n"Привет! 👋🏻"\t🌏\n</script>\n';
+   for(const [sender,receiver,text] of [[b,a,sample],[a,b,'Принято!\n'+sample.slice(0,2000)]]){
+    assert.equal((await receiver.run('receive')).phase,'receiving');
+    assert.equal((await sender.run('send',text)).phase,'sending');
+    for(let i=0;i<200;i++){
+     await wait(60);
+     assert.ok(fs.statSync(board).size<=(sender===a?4096:500));
+     const result=await receiver.run('state');
+     if(result.phase==='error')throw Error(result.message);
+     if(result.phase==='done')break;
+    }
+    const result=await receiver.run('result');
+    assert.equal(result.phase,'done');
+    assert.equal(result.text,text);
+    assert.equal((await sender.run('state')).phase,'done');
+    await receiver.run('copy',result.text);
+    assert.equal(fs.readFileSync(board,'utf8'),text);
+    console.log('Checked',Buffer.byteLength(text),'bytes in',result.total,'frames via mock board and two real Node processes');
+   }
+ }finally{clearTimeout(timeout);a.finish();b.finish()}
+})().catch(err=>{console.error(err);process.exitCode=1});

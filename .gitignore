@@ -1,0 +1,15 @@
+outputs/
+work/Clip512
+work/Буфер 512.app/
+work/Clip.iconset/
+work/icon-maker
+work/mac-cache/
+work/verify*/
+work/runtime/
+work/*-test-*/
+work/mock-board-*/
+*.log
+*.o
+.cache/
+.DS_Store
+.env*

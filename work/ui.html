@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Буфер 512</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#101317;--panel:#191e24;--line:#303640;--mint:#83e5c1;--muted:#a1acb9;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+body{margin:0;background:var(--bg);color:#e9edf4;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1040px,95%);height:100vh;margin:0 auto;padding-block:clamp(10px,2.4vh,24px);display:flex;flex-direction:column}
+header,footer,.row,button,.bar,h1,h2,.status{display:flex;align-items:center;gap:10px}
+header{margin-bottom:clamp(10px,2.4vh,20px);flex-wrap:wrap}
+h1,h2{margin:0;font-size:21px;letter-spacing:-.7px;font-weight:650}
+h1 b{font:600 19px var(--mono);color:var(--mint);margin-left:-5px}
+h1 svg{color:var(--mint);width:32px;height:32px;margin-right:2px}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button{background:#242b33;border:1px solid #3a434c;color:inherit;padding:10px 15px;border-radius:9px;font:550 14px/1.4 system-ui,sans-serif;justify-content:center;cursor:pointer}
+button:hover:enabled{background:#333d46}
+button:disabled{opacity:.42;cursor:default}
+button.slim{padding:7px 10px;background:transparent;border-color:transparent;font-size:13px;font-weight:500;gap:7px}
+button.primary{background:var(--mint);color:#092a21;border-color:transparent}
+button.primary:hover:enabled{background:#acf4d9}
+button:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+[hidden]{display:none!important}
+small,.hint,#host,.slim{color:var(--muted)}
+#host{font-size:13px}
+.spacer{flex:1}
+section,dialog{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 12px 40px #0002}
+section,#editorPanel{display:flex;flex-direction:column;flex:1;min-height:0}
+section{min-height:222px}
+#testPanel{overflow:auto;flex:1}
+.bar,.status,progress{flex-shrink:0}
+.bar{padding:9px 14px 9px 20px;gap:5px}
+.bar strong{font-size:14px;font-weight:600;margin-right:8px}
+#meta,.count{font:12px var(--mono);color:var(--muted)}
+textarea{resize:none;display:block;width:100%;min-height:0;flex:1;border:0;border-block:1px solid var(--line);outline:none;padding:20px;background:#12161a;color:#ecf1f7;font:14px/1.65 var(--mono);tab-size:4;white-space:pre}
+textarea::placeholder{color:#8794a2;white-space:pre-wrap}
+textarea:focus{box-shadow:inset 0 0 0 1px #83e5c16e}
+.status{padding:15px 20px;min-height:54px;font-size:14px;overflow-wrap:anywhere}
+.dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--muted)}
+[data-p=done] .dot,[data-busy] .dot{background:var(--mint);box-shadow:0 0 0 4px #83e5c110}
+[data-p=error] .dot{background:#ff8686}
+[data-p=error] .msg,#notice{color:#ffb1ab}
+progress{display:block;width:100%;height:4px;accent-color:var(--mint);border:0;background:#303842}
+progress::-webkit-progress-bar{background:#303842}
+progress::-webkit-progress-value{background:var(--mint)}
+progress::-moz-progress-bar{background:var(--mint)}
+footer{margin-top:clamp(10px,2.4vh,20px);flex-wrap:wrap}
+.hint{font-size:14px;flex:1;min-width:220px}
+footer button{min-width:136px;padding:12px 18px;font-size:15px}
+#cancel{color:#ffb1ab}
+#notice{font-size:14px;margin:12px 0;overflow-wrap:anywhere}
+#notice:empty{display:none}
+dialog{background:#1b2128;color:inherit;width:min(510px,94%);padding:24px;overflow:auto}
+dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
+#updates{font:13px var(--mono);border-color:var(--line)}
+#updates.fresh{color:var(--mint);background:#20332f}
+#releaseDialog h2{font-size:18px}
+#releaseDialog p{font-size:14px;color:#c5cdd7;margin:12px 0}
+#releaseDialog .releaseInfo{padding-block:14px;margin-block:16px;border-block:1px solid var(--line)}
+#releaseDialog .releaseInfo p{margin:0 0 7px;font:14px var(--mono);color:var(--mint)}
+#releaseDialog .actions{margin-top:20px;justify-content:flex-end;flex-wrap:wrap}
+#releaseNotice{display:block;color:#ffb1ab}
+#releaseNotice:empty{display:none}
+#guide{border-top:1px solid var(--line);margin:0 0 16px;padding:8px 0;color:#c5cdd7;font-size:14px}
+#guide ol{margin:8px auto;padding-left:22px}
+#guide p{margin:8px auto}
+code{font:13px/1.5 var(--mono);color:var(--mint)}
+nav{display:flex;padding:3px;gap:3px;background:#0b0e11;border:1px solid #293038;border-radius:11px;margin-left:12px}
+nav button{padding:7px 12px;color:var(--muted);gap:7px;font-size:13px;background:transparent;border:0;border-radius:7px;line-height:20px}
+nav button[aria-pressed=true]{color:var(--mint);background:#20332f}
+nav button[aria-pressed=true]:hover:enabled{background:#2a433b}
+nav button[aria-pressed=true]:disabled{opacity:1}
+#testPanel{padding:17px 22px 14px;border-bottom:1px solid var(--line);font-size:14px}
+#testPanel .row{justify-content:space-between;flex-wrap:wrap;gap:4px}
+#testPanel h2{font-size:17px;letter-spacing:-.3px}
+#testPanel p{margin:8px 0}
+#testPanel small,.footnote{font-size:13px;color:var(--muted)}
+#testPanel .note{display:flex;align-items:flex-start;gap:8px;color:#dac494;font-size:13px}
+.note svg{width:16px;height:16px;margin-top:2px}
+#testPanel table{width:100%;margin:12px 0 6px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#testPanel th,#testPanel td{padding:8px 12px;text-align:right;border-block:1px solid var(--line)}
+#testPanel thead{background:#13181e;font-size:13px;color:var(--muted)}
+#testPanel th{font-weight:500}
+#testPanel tbody td{font:500 15px var(--mono)}
+#testPanel tr th:first-child{text-align:left}
+#testPanel .lower{color:var(--mint)}
+#metrics{margin:14px 0 7px;display:grid;grid-template-columns:repeat(4,1fr);gap:14px 0}
+#metrics div{padding:0 16px;border-left:1px solid var(--line)}
+#metrics div:first-child{padding-left:0;border:0}
+#metrics div:last-child{padding-right:0}
+#metrics dt{font-size:13px;color:var(--muted)}
+#metrics dd{font:550 17px/1.7 var(--mono);margin:2px 0 0}
+#metrics #interval{color:var(--mint)}
+#saved{color:var(--mint)}
+#saved.bad{color:#ffb1ab}
+#testPanel .footnote{margin:6px 0 0}
+@media(max-width:770px){nav{margin-left:3px}nav button{padding:7px 8px}#metrics div{padding-inline:10px}#metrics dd{font-size:15px}#testPanel{padding:15px}.brand{gap:7px}#help svg{display:none}}
+@media(max-width:840px){#host{display:none}header{gap:6px}#updates{padding-inline:7px}#updates svg{display:none}}
+@media(max-width:679px){nav{order:2;margin:4px 0 0;width:100%}nav button{flex:1}#metrics{grid-template-columns:1fr 1fr}#metrics div:nth-child(odd){padding-left:0;border:0}#testPanel th,#testPanel td{padding:7px 4px}#testPanel tbody td{font-size:14px}#testPanel thead{font-size:12px}}
+@media(max-height:650px){#testPanel{font-size:13px;padding:10px 14px}#testPanel th,#testPanel td{padding-block:4px}#testPanel p,#metrics,#testPanel table{margin-block:5px}.status{min-height:42px;padding-block:9px}footer button{padding-block:9px}.hint{font-size:13px}}
+@media(max-width:640px){header{flex-wrap:wrap;gap:6px;margin-bottom:16px}#host{order:1;width:100%}.bar{flex-wrap:wrap;padding:6px 9px 6px 14px}#meta{order:2;width:100%;padding-bottom:5px}.hint{min-width:100%}footer button{flex:1;min-width:0;padding:12px 6px}h1{font-size:18px}.status{padding:12px 14px}textarea{padding:14px}button.slim{padding-inline:6px}}
+</style>
+<main>
+<header>
+<h1 class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10h22l-5-5m5 17H5l5 5M5 15v2m22-2v2" stroke-width="2.6"/></svg>Буфер <b>512</b></h1>
+<nav aria-label="Режим работы">
+<button id="editorTab" aria-pressed="true" aria-controls="editorPanel"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Код</button>
+<button id="testTab" aria-pressed="false" aria-controls="testPanel"><svg viewBox="0 0 24 24"><path d="M4 19a10 10 0 1 1 16 0M12 14l5-6M5 14h1m12 0h1M7 8l1 1m4-4v1"/><circle cx="12" cy="14" r="1.5"/></svg>Тест буфера</button>
+</nav>
+<div class="spacer"></div><span id="host"></span>
+<button id="updates" class="slim" hidden title="Обновления" aria-label="Обновления" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 0 1 14-4l2 3M20 3v6h-6M20 14a8 8 0 0 1-14 4l-2-3M4 21v-6h6"/></svg><span id="buildVersion">Версия</span></button>
+<button id="help" class="slim" aria-controls="guide" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3l-1 1v1m0 3h.01"/></svg>Как передать</button>
+</header>
+<div id="guide" hidden>
+<ol><li>Вставь код в поле на компьютере, с которого отправляешь.</li>
+<li>На втором компьютере нажми «Принимать». На первом нажми «Передать».</li>
+<li>Дождись завершения на обоих компьютерах. На втором нажми «Копировать» и вставь код в редактор или чат.</li></ol>
+<p>Во время передачи приложение заменяет содержимое буфера обмена на обоих компьютерах. Для подтверждения пакетов копирование должно работать в обе стороны. Передавай только разрешённый код без паролей и ключей. За один раз можно отправить до 256 КиБ текста.</p>
+<p id="packages" hidden>Если в Ubuntu нет нужной утилиты, проверь тип сеанса командой <code>echo $XDG_SESSION_TYPE</code>. Для X11 выполни <code>sudo apt install xclip</code>, для Wayland — <code>sudo apt install wl-clipboard</code>. Затем перезапусти приложение.</p>
+</div>
+<section>
+<div id="editorPanel">
+<div class="bar">
+<strong>Код</strong><span id="meta"></span><div class="spacer"></div>
+<button class="slim" id="clear" disabled><svg viewBox="0 0 24 24"><path d="M3 6h18m-12 0V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7"/></svg>Очистить</button>
+<button class="slim" id="copy" disabled><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span id="copyLabel">Копировать</span></button>
+</div>
+<textarea id="code" aria-label="Код для обмена" placeholder="Вставь код для отправки или нажми «Принимать»" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" wrap="off"></textarea>
+</div>
+<div id="testPanel" hidden>
+<div class="row"><h2>Проверка синхронизации</h2><small id="date"></small></div>
+<p>Открой «Тест буфера» на обоих компьютерах. На Mac нажми «Ждать тест», затем на Ubuntu — «Начать тест».</p>
+<p class="note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg>Тест заменит содержимое обоих буферов пробным текстом. Код из редактора останется на месте.</p>
+<table aria-label="Размер текста и пакетов">
+<thead><tr><th scope="col">Направление</th><th scope="col">Максимум за тест</th><th scope="col" title="Включая заголовок и проверочную сумму">Лимит пакета</th></tr></thead>
+<tbody>
+<tr><th scope="row">Ubuntu → Mac</th><td id="upBytes">—</td><td id="upPacket">—</td></tr>
+<tr><th scope="row">Mac → Ubuntu</th><td id="downBytes">—</td><td id="downPacket">—</td></tr>
+</tbody>
+</table>
+<div class="footnote" id="bounds">Проверим, сколько байтов доходит целиком за одно копирование, вплоть до 65 536 Б.</div>
+<dl id="metrics">
+<div><dt>Скорость Ubuntu → Mac</dt><dd id="rate">—</dd></div>
+<div><dt title="В 95% замеров ответ пришёл за указанное время или быстрее">RTT · медиана / p95</dt><dd id="rtt">—</dd></div>
+<div><dt>Мин. интервал</dt><dd id="interval">—</dd></div>
+<div><dt>Повтор без ответа</dt><dd id="retry">—</dd></div>
+</dl>
+<p class="footnote" id="samples"></p>
+<div class="row"><small id="saved">После теста приложение автоматически сохранит и применит настройки.</small>
+<button id="reset" class="slim" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>Сбросить настройки</button></div>
+</div>
+<progress hidden aria-label="Ход операции"></progress>
+<div class="status" role="status"><i class="dot"></i><span class="msg">Подключение…</span><div class="spacer"></div><span class="count"></span></div>
+</section>
+<footer>
+<div class="hint" id="hint">Вставь код сюда и нажми «Принимать» на другом компьютере.</div>
+<button id="cancel" hidden>Остановить</button>
+<button id="test" class="primary" hidden disabled>Начать тест</button>
+<button id="receive" disabled><svg viewBox="0 0 24 24"><path d="M18 6 6 18m0-10v10h10"/></svg>Принимать</button>
+<button id="send" class="primary" disabled><svg viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></svg>Передать</button>
+</footer>
+<div role="alert" id="notice"></div>
+</main>
+<dialog id="releaseDialog" aria-labelledby="releaseTitle">
+<div class="row"><h2 id="releaseTitle">Обновления</h2><div class="spacer"></div><button id="releaseClose" class="slim" aria-label="Закрыть" autofocus>Закрыть</button></div>
+<div class="releaseInfo">
+<p id="releaseVersions"></p>
+<div role="status" id="releaseStatus">Получаю информацию…</div>
+</div>
+<p id="releaseInstructions">Для доступа к приватным релизам нужен fine-grained token GitHub только для <code>LittleBuster/buffer512</code> с правом <code>Contents — Read-only</code>.</p>
+<p>Если запомнить токен в Связке ключей, приложение проверит обновления при запуске. Для передачи кода вход в GitHub не нужен.</p>
+<small id="releaseNotice" role="alert"></small>
+<div class="row actions">
+<button id="releaseLogout" class="slim" hidden>Выйти</button>
+<div class="spacer"></div>
+<button id="releaseCheck" hidden>Проверить</button>
+<button id="releaseOpen" class="primary" hidden>Открыть релиз</button>
+<button id="releaseAuth" class="primary" hidden>Войти в GitHub</button>
+</div>
+</dialog>
+<dialog id="guard" aria-labelledby="question">
+<h2 id="question"></h2>
+<div class="row" style="margin-top:22px"><div class="spacer"></div><button id="no">Отмена</button><button id="yes" class="primary"></button></div>
+</dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),edit=$('code'),all=(s,f)=>document.querySelectorAll(s).forEach(f);
+let raw='',state={},busy=false,waiting=false,online=false,seen=0,stamp=0,copyTimer,testing=false,profileKey='';
+function label(v){$('copyLabel').textContent=v}
+const num=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:1}),ms=n=>num(n)+' мс',bytes=n=>num(n)+' Б';
+function metrics(s){
+ const p=s.profile,key=JSON.stringify([p,s.persisted]);
+ if(key===profileKey)return;
+ profileKey=key;
+ const when=p?new Date(p.measuredAt).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+ $('date').textContent=p?'Последний успешный тест · '+when:'';
+ for(const side of ['up','down']){
+  const spec=p?.[side],cell=$(side+'Bytes');
+  cell.textContent=spec?(spec.atLeast?'≥ ':'')+bytes(spec.bytes):'—';
+  cell.className=spec?.atLeast?'lower':'';
+  $(side+'Packet').textContent=spec?bytes(spec.packet):'—'
+ }
+ $('bounds').textContent=!p?'Проверим, сколько байтов доходит целиком за одно копирование, вплоть до 65 536 Б.':
+ p.up.atLeast||p.down.atLeast?'Знак ≥ означает, что весь пробный текст дошёл. Фактический предел может быть выше.':
+ 'Максимум — самый большой текст, дошедший целиком в этом тесте.';
+ $('rate').textContent=p?(p.rate>=1024?num(p.rate/1024)+' КиБ/с':num(p.rate)+' Б/с'):'—';
+ $('rtt').textContent=p?num(p.rtt)+' / '+ms(p.p95):'—';
+ $('interval').textContent=p?ms(p.interval):'—';
+ $('retry').textContent=p?ms(p.retry):'—';
+ $('samples').textContent=(p?'Замеров — '+num(p.samples)+'. ':'')+'RTT — время до подтверждения пакета. Минимальный интервал между началами отправок уже включает ожидание ответа.';
+ $('saved').textContent=!p?'После теста приложение автоматически сохранит и применит настройки.':
+ s.persisted===false?'Настройки действуют до закрытия приложения. Сохранить их не удалось.':'Настройки сохранены и применены.';
+ $('saved').className=p&&s.persisted===false?'bad':'';
+ $('reset').hidden=!p
+}
+function hint(){
+ let s=state;
+ $('hint').textContent=busy?'До завершения обмена ничего не копируй.':
+  testing?(s.profile?'Скорость измерена на пробных пакетах с учётом времени подтверждения.':'Лимит пакета включает заголовок и проверочную сумму.'):
+  s.phase==='done'&&s.message?.startsWith('Принято')?'Нажми «Копировать», чтобы забрать весь код.':'Вставь код сюда и нажми «Принимать» на другом компьютере.'
+}
+function switchTo(test){
+ testing=test;
+ $('editorPanel').hidden=test;
+ $('testPanel').hidden=!test;
+ $('editorTab').setAttribute('aria-pressed',String(!test));
+ $('testTab').setAttribute('aria-pressed',String(test));
+ $('notice').textContent='';
+ help(false);
+ hint();controls()
+}
+function controls(){
+ let lock=busy||waiting,off=lock||!online||state.backend==='missing';
+ edit.readOnly=lock;
+ $('copy').disabled=$('send').disabled=off||!raw;
+ $('clear').disabled=lock||!raw;
+ $('receive').disabled=off;
+ $('cancel').hidden=!busy;
+ $('cancel').disabled=waiting;
+ $('send').hidden=$('receive').hidden=busy||testing;
+ $('editorTab').disabled=$('testTab').disabled=lock;
+ $('test').hidden=busy||!testing;
+ $('test').disabled=off;
+ $('reset').disabled=lock||!online;
+ $('updates').disabled=lock||!online;
+}
+function content(text){
+ raw=text;
+ let n=new TextEncoder().encode(text).length,l=text?text.split(/\r\n|\n|\r/).length:0;
+ $('meta').textContent=n.toLocaleString('ru')+' Б  ·  '+l.toLocaleString('ru')+' стр.';
+ label('Копировать');controls()
+}
+function render(s){
+ if(s.backend==='missing'&&state.backend!=='missing')help(true);
+ state=s;online=true;
+ busy=['sending','receiving','testing'].includes(s.phase);
+ if(busy&&testing!==(s.phase==='testing'))switchTo(s.phase==='testing');
+ document.body.dataset.p=s.phase;
+ document.body.toggleAttribute('data-busy',busy);
+ $('host').textContent=s.platform==='darwin'?'macOS':s.backend==='missing'?'Ubuntu':'Ubuntu · '+(s.backend==='wayland'?'Wayland':'X11');
+ $('test').textContent=s.platform==='darwin'?'Ждать тест':'Начать тест';
+ metrics(s);hint();
+ all('.msg',e=>e.textContent=s.message||'Готов к обмену');
+ all('.count',e=>e.textContent=s.total?s.current+' / '+s.total:'');
+ all('progress',e=>{e.hidden=!busy;if(s.total||s.progress>0)e.value=s.progress;else e.removeAttribute('value')});
+ $('packages').hidden=s.platform!=='linux';
+ if(s.platform==='darwin'&&$('updates').hidden){
+  $('updates').hidden=false;
+  releaseRequest('updateState')
+ }
+ controls()
+}
+const callbacks=new Map();
+let serial=0;
+window.clipReply=s=>{
+ if(s.seq===0){showRelease(s);return}
+ const fn=callbacks.get(s.seq);
+ if(fn){callbacks.delete(s.seq);fn(s)}
+};
+function request(action,data={}){
+ return new Promise((resolve,reject)=>{
+  const seq=++serial;
+  // A native sheet may remain open while the user creates a GitHub token.
+  const timer=action==='authorize'?null:setTimeout(()=>{callbacks.delete(seq);reject(Error('timeout'))},action==='updates'?15000:8500);
+  callbacks.set(seq,s=>{clearTimeout(timer);resolve(s)});
+  window.webkit.messageHandlers.clip.postMessage(JSON.stringify({seq,action,...data}))
+ })
+}
+let releaseInfo={},releaseBusy=false,releaseTimer,remembered=false;
+function releaseControls(){
+ const u=releaseInfo,lock=releaseBusy||u.status==='checking';
+ $('releaseAuth').hidden=u.authorized&&u.status!=='unauthorized';
+ $('releaseLogout').hidden=!u.authorized&&!remembered;
+ $('releaseCheck').hidden=!u.authorized;
+ $('releaseCheck').classList.toggle('primary',u.status!=='available'&&u.status!=='unauthorized');
+ $('releaseOpen').hidden=u.status!=='available';
+ all('#releaseDialog .actions button',button=>button.disabled=lock);
+ $('releaseInstructions').hidden=$('releaseAuth').hidden
+}
+function showRelease(reply){
+ if(typeof reply.nativeNotice==='string')$('releaseNotice').textContent=reply.nativeNotice;
+ if(typeof reply.remembered==='boolean'){remembered=reply.remembered;releaseControls()}
+ const u=reply.update;
+ if(!u)return;
+ releaseInfo=u;
+ const fresh=u.status==='available';
+ $('updates').classList.toggle('fresh',fresh);
+ $('buildVersion').textContent=fresh?'↑ '+u.latest:'v'+u.current;
+ $('updates').title=fresh?'Доступна версия '+u.latest:'Обновления';
+ $('updates').setAttribute('aria-label',$('updates').title);
+ $('releaseVersions').textContent='Буфер 512 · '+u.current+(u.latest?'   /   GitHub · '+u.latest:'');
+ $('releaseStatus').textContent=u.message;
+ releaseControls();
+ clearTimeout(releaseTimer);
+ if(u.status==='checking')releaseTimer=setTimeout(()=>releaseRequest('updateState'),650)
+}
+async function releaseRequest(action){
+ if(releaseBusy)return;
+ releaseBusy=true;
+ if(action!=='updateState')$('releaseNotice').textContent='';
+ if(action==='updates')$('releaseStatus').textContent='Проверяю GitHub Releases…';
+ releaseControls();
+ try{showRelease(await request(action))}
+ catch{$('releaseNotice').textContent='Не удалось проверить версию. Попробуй ещё раз.'}
+ finally{releaseBusy=false;releaseControls()}
+}
+$('updates').onclick=()=>{$('releaseDialog').showModal();releaseRequest('updateState')};
+$('releaseClose').onclick=()=>$('releaseDialog').close();
+$('releaseAuth').onclick=()=>releaseRequest('authorize');
+$('releaseLogout').onclick=()=>releaseRequest('signout');
+$('releaseCheck').onclick=()=>releaseRequest('updates');
+$('releaseOpen').onclick=()=>releaseRequest('openRelease');
+async function run(action,data={}){
+ if(waiting)return;
+ if((action==='send'||action==='copy')&&new TextEncoder().encode(data.text).length>262144){
+  $('notice').textContent='За один раз можно передать до 256 КиБ текста.';return
+ }
+ let active=action!=='state',id=++stamp;
+ if(active){waiting=true;$('notice').textContent='';controls()}
+ try{
+  let s=await request(action,data);
+  if(id!==stamp)return;
+  if(s.error){$('notice').textContent=s.error;return}
+  render(s);
+  if(action==='copy'){
+   label('Скопировано');clearTimeout(copyTimer);copyTimer=setTimeout(()=>label('Копировать'),2200)
+  }
+  if(s.resultId>seen){
+   waiting=true;controls();
+   const out=await request('result');
+   if(id!==stamp)return;
+   if(out.error||typeof out.text!=='string')throw Error('result');
+   seen=out.resultId;
+   edit.value=out.text;content(out.text)
+  }
+ }catch{
+  if(id===stamp){online=false;all('.msg',e=>e.textContent='Нет связи с приложением. Перезапусти его.')}
+ }finally{if(id===stamp)waiting=false;controls()}
+}
+function guard(question,yes,act){
+ $('question').textContent=question;$('yes').textContent=yes;
+ $('yes').onclick=()=>{$('guard').close();act()};
+ $('guard').showModal()
+}
+$('no').onclick=()=>$('guard').close();
+edit.oninput=()=>content(edit.value);
+edit.addEventListener('drop',e=>e.preventDefault());
+edit.addEventListener('paste',e=>{
+ if(edit.readOnly){e.preventDefault();return}
+ const t=e.clipboardData?.getData('text/plain');
+ if(typeof t!=='string')return;
+ if(!t||e.clipboardData.files.length){e.preventDefault();return}
+ if(edit.selectionStart===0 && edit.selectionEnd===edit.value.length){
+  e.preventDefault();edit.value=t;content(t)
+ }
+});
+$('copy').onclick=()=>run('copy',{text:raw});
+$('send').onclick=()=>run('send',{text:raw});
+$('receive').onclick=()=>raw?guard('Заменить код после успешного приёма?','Принимать',()=>run('receive')):run('receive');
+$('clear').onclick=()=>guard('Очистить поле с кодом?','Очистить',()=>{edit.value='';content('');run('clear');edit.focus()});
+$('cancel').onclick=()=>run('cancel');
+$('editorTab').onclick=()=>switchTo(false);
+$('testTab').onclick=()=>switchTo(true);
+$('test').onclick=()=>run('test');
+$('reset').onclick=()=>guard('Сбросить настройки теста только на этом компьютере?','Сбросить',()=>run('reset'));
+function help(show){
+ $('guide').hidden=!show;
+ $('help').setAttribute('aria-expanded',String(show))
+}
+$('help').onclick=()=>help($('guide').hidden);
+content('');
+async function poll(){await run('state');setTimeout(poll,350)}
+poll();
+</script>
+</html>
