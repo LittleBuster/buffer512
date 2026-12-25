@@ -112,7 +112,8 @@ async function main(){
     assert.equal(init.protocolVersion,'2025-11-25');
     mac('notifications/initialized');
     const {tools}=await mac('tools/list');
-    assert.deepEqual(tools.map(t=>t.name).sort(),['find_symbol','grep','list_files','read_file']);
+    assert.deepEqual(tools.map(t=>t.name).sort(),['check_connection','close_project','find_symbol','grep','list_files',
+      'open_project','project_status','read_file']);
     assert.equal(fs.readFileSync(board,'utf8'),'');
     assert.equal((await guest('mcpListen',project)).phase,'waiting');
     const pending=mac('tools/call',{name:'read_file',arguments:{path,start_line:2,end_line:99},
@@ -132,13 +133,43 @@ async function main(){
     assert.ok(progress>0);
     const packets=new Set(frames.filter(s=>s.startsWith('P512 D ')));
     assert.ok(packets.size>=10);
+    const invoke=async(name,args={})=>{
+      const result=await mac('tools/call',{name,arguments:args});
+      assert.equal(result.isError,false,result.content[0].text);
+      return result.content[0].text;
+    };
+    assert.equal((await guest('mcpProbe')).phase,'probing');
+    assert.match(await invoke('check_connection'),/Ubuntu ответила/);
+    await waitFor('done');
+    const before=frames.length;
+    await guest('mcpPrepare',project);
+    const review=await waitFor('review');
+    assert.ok(review.preview.includes('changed after preview'));
+    assert.equal(frames.length,before);
+    fs.writeFileSync(file,'// changed after review');
+    await guest('mcpShare');
+    assert.match(await invoke('open_project'),/Снимок принят/);
+    const received=await waitFor('done');
+    assert.ok(received.log.some(x=>x.action.includes('Чтение файла')&&x.status==='done'));
+    assert.equal(received.log.filter(x=>x.action.includes('Передача снимка')).length,1);
+    assert.ok(!JSON.stringify(received.log).includes('changed after'));
+    assert.deepEqual((await guest('mcpClearLog')).log,[]);
+    const last=fs.readFileSync(board,'utf8');
+    assert.match(await invoke('project_status'),/Снимок · файлов 1/);
+    assert.match(await invoke('list_files'),/main\.c/);
+    assert.match(await invoke('read_file',{path}),/changed after preview/);
+    assert.match(await invoke('grep',{query:'preview'}),/main\.c:1/);
+    assert.match(await invoke('find_symbol',{symbol:'changed'}),/main\.c:1/);
+    assert.match(await invoke('close_project'),/закрыт/);
+    assert.equal(fs.readFileSync(board,'utf8'),last);
+    assert.ok(frames.some(s=>s.startsWith('J512 D ')));
     const sent=fs.readFileSync(board+'.sent','utf8').trimEnd().split('\n');
     assert.ok(sent.some(s=>s.startsWith('Q512 D ')));
     assert.ok(sent.every(s=>Buffer.byteLength(s)<=512),'oversized Mac packet');
     stopping=true;
     for(const {child} of children)child.stdin.end();
     for(const {closed} of children)assert.equal(await closed,0);
-    console.log('MCP stdio → GTK → preview → approval → stdio OK,',
+    console.log('MCP stdio → GTK → preview → approval → probe → project → local queries → log OK,',
       Buffer.byteLength(expected),'bytes in',packets.size,'distinct data packets ≤512 bytes');
   }
   try{

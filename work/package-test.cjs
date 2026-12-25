@@ -13,7 +13,12 @@ const input=[init,{jsonrpc:'2.0',method:'notifications/initialized'},{jsonrpc:'2
 const rpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp'],{input,encoding:'utf8',timeout:12000});
 const [handshake,discovery]=rpc.trim().split('\n').map(s=>JSON.parse(s));
 assert.equal(handshake.result.serverInfo.version,version);
-assert.deepEqual(discovery.result.tools.map(t=>t.name),['list_files','read_file','grep','find_symbol']);
+assert.deepEqual(discovery.result.tools.map(t=>t.name),['list_files','read_file','grep','find_symbol',
+  'project_status','check_connection','open_project','close_project']);
+const localRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only'],{input,encoding:'utf8',timeout:12000});
+assert.equal(localRpc,rpc);
+const viewer=JSON.parse(execFileSync(path.join(root,'MacOS','Clip512'),['--viewer-status'],{encoding:'utf8',timeout:10000}));
+assert.ok(['detected','not_seen','unknown'].includes(viewer.viewer));
 execFileSync(process.execPath,[path.join(work,'../scripts/test-mcp-stdio.cjs'),
   path.join(root,'MacOS','node'),path.join(root,'Resources','clip512.cjs')],{stdio:'inherit',timeout:45000});
 assert.equal(execFileSync('plutil',['-extract','CFBundleShortVersionString','raw','-o','-',path.join(root,'Info.plist')],{encoding:'utf8'}).trim(),version);
@@ -25,6 +30,44 @@ const platformShim=path.join(temp,'simulate-linux.cjs');
 fs.writeFileSync(platformShim,"Object.defineProperty(process,'platform',{value:'linux'});");
 const generated=path.join(work,'../outputs/clip512.cjs');
 assert.ok(fs.readFileSync(generated).equals(fs.readFileSync(path.join(root,'Resources','clip512.cjs'))));
+// Exercise the real packaged Node, helper selection, scoped mode and persistent
+// activity path without touching the actual user's Keychain or clipboard.
+async function checkScopedServer(){
+ const contents=path.join(temp,'isolated'),bin=path.join(contents,'MacOS');
+ const support=path.join(temp,'Library','Application Support');
+ const dir=path.join(contents,'Resources');
+ fs.mkdirSync(support,{recursive:true});
+ fs.mkdirSync(bin,{recursive:true});
+ fs.mkdirSync(dir);
+ fs.copyFileSync(path.join(root,'MacOS','node'),path.join(bin,'node'));
+ fs.copyFileSync(generated,path.join(dir,'clip512.cjs'));
+ fs.writeFileSync(path.join(bin,'Clip512'),[
+   '#!/bin/sh','test "$1" = --project-vault && test "$2" = load || exit 1',
+   'if [ -f "$HOME/saved" ]; then /bin/cat "$HOME/saved"; else echo null; fi',''
+ ].join('\n'),{mode:0o700});
+ const child=spawn(path.join(bin,'node'),[path.join(dir,'clip512.cjs'),'--mcp','--snapshot-only'],{
+   env:{HOME:temp,PATH:temp,BUFFER512_BUNDLE:'1'},stdio:['pipe','pipe','inherit']});
+ const lines=require('node:readline').createInterface({input:child.stdout})[Symbol.asyncIterator]();
+ const reply=async()=>JSON.parse((await lines.next()).value);
+ const read=async id=>{
+   child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',
+     params:{name:'read_file',arguments:{path:'demo.c'}}})+'\n');
+   return (await reply()).result;
+ };
+ try{
+   child.stdin.write(input);
+   await reply();await reply();
+   assert.match((await read(3)).content[0].text,/Только снимок/);
+   fs.writeFileSync(path.join(temp,'saved'),JSON.stringify({v:1,created:Date.now(),files:[['demo.c','int demo_value;']]}));
+   assert.match((await read(4)).content[0].text,/demo_value/);
+   fs.unlinkSync(path.join(temp,'saved'));
+   assert.match((await read(5)).content[0].text,/Только снимок/);
+   const log=fs.readFileSync(path.join(support,'Clip512','Session','activity.json'),'utf8');
+   assert.deepEqual(JSON.parse(log).map(e=>e.status),['error','done','error']);
+   assert.ok(log.includes('demo.c')&&!log.includes('demo_value'));
+   console.log('Scoped MCP, native helper bridge and activity file OK');
+ }finally{child.stdin.end()}
+}
 for(const [cmd,prog] of Object.entries({pbpaste:'/usr/bin/head -c 500 "$BOARD"',pbcopy:'/bin/cat > "$BOARD.tmp" && /bin/mv "$BOARD.tmp" "$BOARD"',xclip:'case "$*" in *-o) /bin/cat "$BOARD";; *) /bin/cat > "$BOARD.tmp" && /bin/mv "$BOARD.tmp" "$BOARD";; esac'})){
  fs.writeFileSync(path.join(temp,cmd),'#!/bin/sh\n'+prog+'\n',{mode:0o700});
 }
@@ -52,6 +95,7 @@ function start(node, file, backend){
  return {run,finish:()=>c.stdin.end()};
 }
 (async()=>{
+ await checkScopedServer();
  const a=start(path.join(root,'MacOS','node'),path.join(root,'Resources','clip512.cjs'),'pbcopy');
  const b=start(process.execPath,path.join(work,'../outputs/clip512.cjs'),'xclip');
  const timeout=setTimeout(()=>{console.error('timeout');process.exit(1)},90000);

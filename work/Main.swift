@@ -3,6 +3,83 @@ import WebKit
 import Darwin
 import Security
 
+// Running a viewer does not prove a connection to a VM. Check only application
+// identities, including the executable name for clients launched by Homebrew.
+@MainActor
+private func viewerStatus() -> String {
+    let identifiers: Set<String> = [
+        "org.virt-manager.remote-viewer", "org.virt-manager.virt-viewer",
+        "com.pawelwiecaszek.spiceclient"
+    ]
+    let names: Set<String> = [
+        "remote viewer", "remote-viewer", "remoteviewer",
+        "virt viewer", "virt-viewer", "virtviewer", "macos spice client"
+    ]
+    var readable = false
+    for application in NSWorkspace.shared.runningApplications where !application.isTerminated {
+        let identifier = application.bundleIdentifier?.lowercased()
+        let name = application.localizedName?.lowercased()
+        let executable = application.executableURL?.lastPathComponent.lowercased()
+        if identifiers.contains(identifier ?? "") || names.contains(name ?? "") || names.contains(executable ?? "") {
+            return "detected"
+        }
+        if identifier != nil || name != nil || executable != nil { readable = true }
+    }
+    return readable ? "not_seen" : "unknown"
+}
+
+private enum McpActivity {
+    private struct Entry: Decodable {
+        let id: String
+        let start: Int64
+        let end: Int64?
+        let action: String
+        let status: String
+    }
+
+    // Keep the directory open across validation and unlink. Never follow links
+    // in the parent path or open another file named by the WebView.
+    static func entries(clear: Bool) throws -> [[String: Any]] {
+        let folder = NSHomeDirectory() + "/Library/Application Support/Clip512/Session"
+        let directory = Darwin.open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        if directory < 0 && errno == ENOENT { return [] }
+        guard directory >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        defer { Darwin.close(directory) }
+        var info = stat()
+        guard fstat(directory, &info) == 0, info.st_uid == geteuid(),
+              info.st_mode & 0o077 == 0 else { throw CocoaError(.fileReadNoPermission) }
+        let name = "activity.json"
+        // Share the writer's short-lived lock for deletion so an in-flight
+        // read/rename cannot restore the cleared entries. Reads are lock-free.
+        let lock = name + ".lock"
+        if clear && mkdirat(directory, lock, 0o700) != 0 { throw CocoaError(.fileWriteUnknown) }
+        defer { if clear { unlinkat(directory, lock, AT_REMOVEDIR) } }
+        let file = openat(directory, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        if file < 0 && errno == ENOENT { return [] }
+        guard file >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        defer { Darwin.close(file) }
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == geteuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1
+        else { throw CocoaError(.fileReadNoPermission) }
+        if clear {
+            guard unlinkat(directory, name, 0) == 0 || errno == ENOENT else { throw CocoaError(.fileWriteUnknown) }
+            return []
+        }
+        let limit = 512 * 1024
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: false)
+        guard info.st_size <= limit, let data = try handle.read(upToCount: limit + 1), data.count <= limit
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let items = try JSONDecoder().decode([Entry].self, from: data)
+        return items.suffix(100).reversed().compactMap { item -> [String: Any]? in
+            guard ["running", "done", "cancelled", "error"].contains(item.status),
+                  item.start > 0, item.start < 8640000000000000 else { return nil }
+            let end: Any = item.end.map { NSNumber(value: $0) as Any } ?? NSNull()
+            return ["id": String(item.id.prefix(128)), "start": item.start, "end": end,
+                    "action": String(item.action.prefix(160)), "status": item.status]
+        }
+    }
+}
+
 // Only the native process sees the secure field and the Keychain item. The
 // GitHub token never travels through JavaScript in the WebView.
 private enum ReleaseKey {
@@ -247,7 +324,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
               let action = request["action"] as? String else { return }
         switch action {
         case "mcpPath":
-            reply(["seq": seq, "path": Bundle.main.executableURL?.path ?? ""])
+            reply(["seq": seq, "path": Bundle.main.executableURL?.path ?? "",
+                   "viewer": viewerStatus(), "saved": ProjectVault.exists])
+        case "forgetProject": forgetProject(seq)
+        case "mcpLog", "clearMcpLog":
+            do {
+                let entries = try McpActivity.entries(clear: action == "clearMcpLog")
+                reply(["seq": seq, "entries": entries])
+            } catch {
+                reply(["seq": seq, "error": true])
+            }
         case "authorize": authorize(seq)
         case "signout": signOut(seq)
         case "openRelease":
@@ -271,6 +357,31 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         writes.async { [weak self, data] in
             do { try writer.write(contentsOf: data) }
             catch { DispatchQueue.main.async { self?.fail("Связь со встроенным Node.js прервана.") } }
+        }
+    }
+
+    private func forgetProject(_ seq: Int) {
+        guard ProjectVault.exists else {
+            reply(["seq": seq, "saved": false])
+            return
+        }
+        let prompt = NSAlert()
+        prompt.messageText = "Удалить сохранённый снимок с Mac?"
+        prompt.informativeText = "Codex потеряет доступ к этой копии. Файлы на Ubuntu и временная сессия останутся без изменений."
+        prompt.addButton(withTitle: "Отмена")
+        prompt.addButton(withTitle: "Удалить снимок").hasDestructiveAction = true
+        prompt.beginSheetModal(for: window) { [weak self] result in
+            guard let self, !self.closing else { return }
+            guard result == .alertSecondButtonReturn else {
+                self.reply(["seq": seq, "saved": ProjectVault.exists])
+                return
+            }
+            do {
+                try ProjectVault.forget()
+                self.reply(["seq": seq, "saved": ProjectVault.exists, "forgotten": true])
+            } catch {
+                self.reply(["seq": seq, "saved": ProjectVault.exists, "error": true])
+            }
         }
     }
 
@@ -418,9 +529,22 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     }
 }
 
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--project-vault" {
+    ProjectVault.run(CommandLine.arguments[2])
+    exit(0)
+}
+
+if CommandLine.arguments.dropFirst().elementsEqual(["--viewer-status"]) {
+    let status = MainActor.assumeIsolated { viewerStatus() }
+    print("{\"viewer\":\"\(status)\"}")
+    exit(0)
+}
+
 // A stdio client owns this process. Replace it with the bundled runtime before
 // creating NSApplication so no second window opens and cancellation reaches Node.
-if CommandLine.arguments.dropFirst().elementsEqual(["--mcp"]) {
+if CommandLine.arguments.dropFirst().first == "--mcp" {
+    let flags: [String] = Array(CommandLine.arguments.dropFirst())
+    guard flags == ["--mcp"] || flags == ["--mcp", "--snapshot-only"] else { exit(64) }
     guard let executable = Bundle.main.executableURL,
           let script = Bundle.main.url(forResource: "clip512", withExtension: "cjs") else { exit(1) }
     // Keep the String and C-string types explicit for Xcode 16 as well as newer SDKs.
@@ -434,8 +558,8 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--mcp"]) {
         return buffer
     }
     let node: String = executable.deletingLastPathComponent().appendingPathComponent("node").path
-    let args = cStrings([node, script.path, "--mcp"])
-    let env = cStrings(["PATH=/usr/bin:/bin", "HOME=" + NSHomeDirectory(), "LANG=en_US.UTF-8"])
+    let args = cStrings([node, script.path] + flags)
+    let env = cStrings(["PATH=/usr/bin:/bin", "HOME=" + NSHomeDirectory(), "LANG=en_US.UTF-8", "BUFFER512_BUNDLE=1"])
     node.withCString { path in
         args.withUnsafeBufferPointer { argv in
             env.withUnsafeBufferPointer { envp in

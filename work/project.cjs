@@ -9,6 +9,15 @@ const {TextDecoder} = require('node:util');
 const linux = type() === 'Linux';
 const maxFile = 1024 * 1024;
 const maxOutput = 32 * 1024;
+const maxSnapshot = 192 * 1024;
+const maxFiles = 128;
+const systemRoots = new Set(['/','/home','/Users','/root','/tmp','/opt','/srv','/var','/private','/private/var']);
+const systemTrees = ['/dev','/sys','/proc','/etc','/run','/usr','/lib','/lib32','/lib64','/bin','/sbin',
+  '/boot','/System','/Library','/Applications','/private/etc','/var/db','/var/lib','/var/log','/var/run',
+  '/private/var/db','/private/var/lib','/private/var/log','/private/var/run'];
+const incomplete = 'Не удалось собрать всю подборку. Выбери доступную подпапку до 128 файлов и 192 КиБ в JSON.';
+const invalid = 'Некорректная подборка исходников.';
+const excludedFile = Error('Исключённый файл.');
 const shortened = '… Вывод сокращён. Уточни путь, запрос или диапазон строк.';
 const unavailable = 'Путь недоступен. Выбери обычный файл исходников или папку внутри проекта.';
 const badArgs = 'Проверь параметры запроса к проекту.';
@@ -18,9 +27,18 @@ const ignored = /^(?:build|dist|out|target|node_modules|coverage|vendor|__pycach
 const sensitive = /(?:^|[-_. ])(?:secrets?|credentials?|passwords?|passwd|tokens?|private[-_]?key|keys?|id_rsa|id_ed25519|env|config|settings|auth[-_]?data|logs?)(?:[-_. ]|$)/i;
 const unsafe = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const integer = (n, max) => Number.isSafeInteger(n) && n >= 1 && n <= max;
-const allowed = s => s && !s.startsWith('.') && !s.includes('\\') && !unsafe.test(s) &&
+const allowed = s => s && !s.startsWith('.') && !/[\\:]/.test(s) && !unsafe.test(s) &&
   !ignored.test(s) && !sensitive.test(s) && Buffer.byteLength(s) <= 255;
 const isSource = s => source.test(s) || special.test(s);
+const sourceText = text => typeof text==='string' && !unsafe.test(text.replace(/[\n\t]/g,'')) &&
+  !/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/.test(text);
+
+function relativeParts(rel) {
+  if (typeof rel!=='string' || Buffer.byteLength(rel)>1024) throw Error(unavailable);
+  const parts=rel==='.' ? [] : rel.split('/');
+  if (parts.length>32 || !parts.every(allowed)) throw Error(unavailable);
+  return parts;
+}
 
 function validate(name, args) {
   const fields = {
@@ -32,8 +50,7 @@ function validate(name, args) {
       Object.keys(args).some(k => !fields[name].includes(k))) throw Error(badArgs);
   const {path:rel='.', start_line:start=1, end_line:end=start+99,
     limit=name==='list_files'?100:30, query, symbol} = args;
-  const parts = rel==='.' ? [] : typeof rel==='string' ? rel.split('/') : null;
-  if (!parts || Buffer.byteLength(rel)>1024 || parts.length>32 || !parts.every(allowed)) throw Error(unavailable);
+  const parts = relativeParts(rel);
   if (!integer(limit,name==='list_files'?200:100) || !integer(start,10_000_000) ||
       (args.end_line!==undefined && !integer(end,10_000_000)) || end<start || end-start>=300 ||
       (name==='read_file' && !parts.length) ||
@@ -53,7 +70,8 @@ async function withEntry(parent, leaf, fn) {
   const absolute = parent ? path.join(parent.absolute,leaf) : leaf;
   const before = await fs.lstat(target);
   const dir = before.isDirectory();
-  if (!dir && (!parent || !before.isFile() || !isSource(leaf) || before.nlink!==1)) throw Error(unavailable);
+  if (!dir && (!parent || !before.isFile() || !isSource(leaf))) throw Error(unavailable);
+  if (!dir && before.nlink!==1) throw excludedFile;
   const flags = linux ? O_PATH : O_RDONLY | O_NONBLOCK | (dir?O_DIRECTORY:0);
   const fd = await fs.open(target, flags | O_NOFOLLOW);
   try {
@@ -79,24 +97,20 @@ async function readSource(node) {
     const after = await fd.stat();
     if (after.dev!==stat.dev || after.ino!==stat.ino || after.nlink!==1 ||
         after.size!==stat.size || after.ctimeMs!==stat.ctimeMs) throw Error(unavailable);
-    const text = new TextDecoder('utf-8',{fatal:true}).decode(data).replaceAll('\r\n','\n');
-    if (unsafe.test(text.replace(/[\n\t]/g,''))) throw Error(unavailable);
+    let text;
+    try { text = new TextDecoder('utf-8',{fatal:true}).decode(data).replaceAll('\r\n','\n'); }
+    catch { throw excludedFile; }
+    if (!sourceText(text)) throw excludedFile;
     return text;
   } finally { if (linux) await fd.close(); }
 }
 
-async function queryProject(root, name, args={}) {
+// All query formatting, matching and output limits are independent of storage.
+function makeQuery(name, args) {
   const {parts, start, end, limit} = validate(name,args);
-  if (typeof root!=='string' || !path.isAbsolute(root)) throw Error(unavailable);
-  const folder = path.resolve(root);
-  if (folder==='/' || folder===homedir() || /^\/(?:dev|sys|proc|etc|run)(?:\/|$)/.test(folder) ||
-      folder.split('/').some(s=>s.startsWith('.')) || !allowed(path.basename(folder))) throw Error(unavailable);
-
   const listing = name==='list_files', reading = name==='read_file';
   const symbol = name==='find_symbol' && new RegExp('(?<![A-Za-z0-9_$])'+args.symbol.replaceAll('$','\\$')+'(?![A-Za-z0-9_$])');
-  const until = performance.now()+4000;
-  const oversized = Error('Размер файла превышает 1 МиБ.');
-  let entries=4096, bytes=16*1024*1024, remaining=maxOutput-Buffer.byteLength(shortened)-1;
+  let remaining=maxOutput-Buffer.byteLength(shortened)-1;
   let stopped=false, partial=false;
   const lines=[];
   function append(line) {
@@ -126,10 +140,35 @@ async function queryProject(root, name, args={}) {
     }
   }
 
+  return {parts,listing,reading,
+    add(rel,text) {
+      if (listing) append(rel);
+      else inspect(text,rel);
+      return !stopped;
+    },
+    finish(truncated=false) {
+      if (truncated || partial || stopped) lines.push(shortened);
+      if (lines.length) return lines.join('\n');
+      if (reading) return 'Нет строк в указанном диапазоне.';
+      return listing ? 'Нет доступных файлов исходников.' : 'Совпадений нет.';
+    }
+  };
+}
+
+async function walkProject(root, {parts=[],listing=false,reading=false,snapshot=false,add}) {
+  if (typeof root!=='string' || !path.isAbsolute(root)) throw Error(unavailable);
+  const folder = path.resolve(root);
+  if (folder===homedir() || systemRoots.has(folder) ||
+      systemTrees.some(base=>folder===base || folder.startsWith(base+'/')) ||
+      folder.split('/').some(s=>s.startsWith('.')) || !allowed(path.basename(folder))) throw Error(unavailable);
+  const until=performance.now()+4000;
+  const oversized=Error('Размер файла превышает 1 МиБ.');
+  let entries=4096, bytes=16*1024*1024, stopped=false, partial=false;
+
   async function visit(node, rel, depth, direct=false) {
     if (performance.now()>until) { stopped=true; return; }
     if (!node.dir) {
-      if (listing) { append(rel); return; }
+      if (listing) { stopped=!add(rel); return; }
       if (node.stat.size>maxFile) {
         if (direct) throw oversized;
         partial=true;
@@ -137,7 +176,7 @@ async function queryProject(root, name, args={}) {
       }
       bytes-=node.stat.size;
       if (bytes<0) { stopped=true; return; }
-      inspect(await readSource(node),rel);
+      stopped=!add(rel,await readSource(node));
       return;
     }
     if (reading) throw Error(unavailable);
@@ -147,14 +186,22 @@ async function queryProject(root, name, args={}) {
     for await (const item of directory) {
       if (entries<=0 || performance.now()>until) { partial=true; break; }
       entries--;
-      if (allowed(item.name) && (item.isDirectory() || (item.isFile() && isSource(item.name)))) names.push(item.name);
+      if (!allowed(item.name)) continue;
+      // Include the separator when sorting so the order matches full snapshot paths.
+      if (item.isDirectory()) names.push(item.name+'/');
+      else if (item.isFile() && isSource(item.name)) names.push(item.name);
     }
-    for (const leaf of names.sort()) {
-      if (stopped) break;
+    for (const name of names.sort()) {
+      if (stopped || (partial && snapshot)) break;
+      const leaf=name.replace(/\/$/,'');
       const child=rel ? rel+'/'+leaf : leaf;
       if (Buffer.byteLength(child)>1024) { partial=true; continue; }
       try { await withEntry(node,leaf,n=>visit(n,child,depth+1)); }
-      catch { partial=true; } // Omit unreadable, non-text and concurrently replaced entries.
+      catch (e) {
+        // Binary files and hard links are outside the set. All other errors
+        // must invalidate a snapshot, including a file replaced during a read.
+        if (!snapshot || e!==excludedFile) partial=true;
+      }
     }
   }
 
@@ -167,11 +214,83 @@ async function queryProject(root, name, args={}) {
     await withEntry(null,folder,node=>descend(node,0));
   } catch (e) {
     if (e===oversized) throw e;
+    if (snapshot) throw Error(incomplete);
     throw Error(unavailable);
   }
-  if (partial || stopped) lines.push(shortened);
-  if (lines.length) return lines.join('\n');
-  if (reading) return 'Нет строк в указанном диапазоне.';
-  return listing ? 'Нет доступных файлов исходников.' : 'Совпадений нет.';
+  return partial || stopped;
 }
-module.exports={queryProject};
+
+async function queryProject(root,name,args={}) {
+  const query=makeQuery(name,args);
+  return query.finish(await walkProject(root,query));
+}
+
+// Count the exact JSON encoding, including escaping, brackets and commas.
+function snapshotBudget() {
+  let bytes=2, count=0;
+  return row=>{
+    if (count===maxFiles || row[1].length>maxSnapshot) return false;
+    bytes+=Buffer.byteLength(JSON.stringify(row))+(count++ ? 1 : 0);
+    return bytes<=maxSnapshot;
+  };
+}
+const byPath=([a],[b])=>a<b ? -1 : a>b ? 1 : 0;
+
+async function prepareSnapshot(root) {
+  const files=[], fits=snapshotBudget();
+  const partial=await walkProject(root,{snapshot:true,add(rel,text) {
+    const row=Object.freeze([rel,text]);
+    if (!fits(row)) return false;
+    files.push(row);
+    return true;
+  }});
+  if (partial) throw Error(incomplete);
+  if (!files.length) throw Error('Подходящих исходников нет. Выбери другую папку.');
+  files.sort(byPath);
+  validateSnapshot(files);
+  return Object.freeze(files);
+}
+
+function arrayData(a,max) {
+  if (!Array.isArray(a) || Object.getPrototypeOf(a)!==Array.prototype ||
+      !integer(a.length,max) || Reflect.ownKeys(a).length!==a.length+1) throw Error(invalid);
+  for (let i=0;i<a.length;i++) {
+    const d=Object.getOwnPropertyDescriptor(a,i);
+    if (!d?.enumerable || !Object.hasOwn(d,'value')) throw Error(invalid);
+  }
+}
+
+function validateSnapshot(files) {
+  arrayData(files,maxFiles);
+  const paths=new Set(), folders=new Set(), fits=snapshotBudget();
+  for (const row of files) {
+    arrayData(row,2);
+    const [rel,text]=row;
+    const parts=relativeParts(rel);
+    if (!parts.length || !isSource(parts.at(-1)) || typeof text!=='string' ||
+        !fits(row) || !sourceText(text) || paths.has(rel) || folders.has(rel)) throw Error(invalid);
+    paths.add(rel);
+    for (let i=1;i<parts.length;i++) {
+      const parent=parts.slice(0,i).join('/');
+      if (paths.has(parent)) throw Error(invalid);
+      folders.add(parent);
+    }
+  }
+  return true;
+}
+
+// Never resolve missing paths against a real filesystem.
+function querySnapshot(files,name,args={}) {
+  validateSnapshot(files);
+  const query=makeQuery(name,args);
+  const prefix=query.parts.join('/');
+  let found=false;
+  for (const [rel,text] of [...files].sort(byPath)) {
+    if (prefix && rel!==prefix && (query.reading || !rel.startsWith(prefix+'/'))) continue;
+    found=true;
+    if (!query.add(rel,text)) break;
+  }
+  if (!found) throw Error('Путь отсутствует в подборке.');
+  return query.finish();
+}
+module.exports={queryProject,prepareSnapshot,validateSnapshot,querySnapshot};

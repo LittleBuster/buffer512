@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const {join, dirname} = require('node:path');
 const {tmpdir, homedir} = require('node:os');
-const {queryProject} = require('./project.cjs');
+const {queryProject,prepareSnapshot,validateSnapshot,querySnapshot} = require('./project.cjs');
 
 async function fixture(t, files={}) {
   const temp=await fs.realpath(await fs.mkdtemp(join(tmpdir(),'b512-query-')));
@@ -116,4 +116,114 @@ test('long previews remain within 32 KiB of valid UTF-8, and limits are visible'
   assert.match(preview,/Вывод сокращён/);
   assert.match(await run('read_file',{path:'lines.c'}),/\n100: line\n…/);
   assert.match(await run('list_files',{limit:1}),/^abc.c\n…/);
+});
+
+test('snapshot holds complete frozen source pairs, omitting links, keys, build and non-text files',async t=>{
+  const {root,temp}=await fixture(t,{
+    'src/main.c':'// Привет!\r\n\treturn 0;\r\n', 'Kconfig':'menu', 'a/z.c':'', 'a.c':'abc',
+    'build/generated.c':'skip','node_modules/a.js':'skip','data.json':'skip','settings.js':'skip',
+    '.git/a.c':'skip','secret.txt':'skip','client.pem':'skip','embedded.c':'-----BEGIN RSA PRIVATE KEY-----',
+    'invalid.c':Buffer.from([0xff]),'raw.h':'\u0000binary','bad.js':'\u202econtrol'
+  });
+  const external=join(temp,'outside.c');
+  await fs.writeFile(external,'external');
+  await fs.symlink(external,join(root,'link.c'));
+  await fs.symlink(temp,join(root,'loop'));
+  await fs.link(external,join(root,'hard.c'));
+  const files=await prepareSnapshot(root);
+  assert.deepEqual(files,[['Kconfig','menu'],['a.c','abc'],['a/z.c',''],['src/main.c','// Привет!\n\treturn 0;\n']]);
+  assert.ok(Object.isFrozen(files) && files.every(Object.isFrozen));
+  assert.equal(validateSnapshot(JSON.parse(JSON.stringify(files))),true);
+  await fs.writeFile(join(root,'a.c'),'changed');
+  assert.equal(querySnapshot(files,'read_file',{path:'a.c'}),'1: abc');
+});
+
+test('snapshot queries match project queries without any filesystem access or fallback',async t=>{
+  const {root,run}=await fixture(t,{
+    'src/a.c':'int init();\nint reinit();\ninit();\n',
+    'src/b.h':'int init();\n','src2/c.h':'int init();','README.md':'Hello'
+  });
+  const cases=[
+    ['list_files',{path:'src'}],['list_files',{limit:1}],['read_file',{path:'src/a.c',start_line:2,end_line:3}],
+    ['grep',{path:'src',query:'init();'}],['grep',{query:'x'}],['find_symbol',{path:'src/a.c',symbol:'init'}]
+  ];
+  const files=await prepareSnapshot(root);
+  const results=await Promise.all(cases.map(([name,args])=>run(name,args)));
+  const attempts=[];
+  for (const key of ['lstat','stat','opendir','readdir','readFile','readlink','realpath','open']) {
+    t.mock.method(fs,key,()=>{attempts.push(key);throw Error('unexpected disk access');});
+  }
+  try {
+    cases.forEach(([name,args],i)=>assert.equal(querySnapshot(files,name,args),results[i]));
+    for (const path of ['missing.c','src','src2/../src/a.c','/etc/passwd','src/a']) {
+      assert.throws(()=>querySnapshot(files,'read_file',{path}));
+    }
+    assert.throws(()=>querySnapshot(files,'exec',{}));
+    assert.throws(()=>querySnapshot(files,'grep',{query:'abc',limit:101}));
+    assert.equal(attempts.length,0);
+  } finally { t.mock.restoreAll(); }
+});
+
+test('validateSnapshot rejects malformed, ambiguous or unsafe in-memory source collections',()=>{
+  const pair=['file.c','abc'];
+  const extra=Object.assign([pair],{meta:'unexpected'});
+  const getter=['a.c','abc'];
+  let touched=false;
+  Object.defineProperty(getter,'1',{get(){ touched=true; return 'abc'; }});
+  for (const bad of [null,{},[],[null],['file.c'],[[]],[['file.c']],[[1,'abc']],[[...pair,0]],
+    [[pair[0],null]],new Array(1),[getter],extra,[pair,pair],[pair,['file.c/other.js','x']],
+    [['file.c/other.js','x'],pair]]) assert.throws(()=>validateSnapshot(bad));
+  assert.equal(touched,false);
+  for (const path of ['.','','../file.c','src/./file.c','/file.c','C:/file.c','src\\file.c','x//a.h',
+    'file.js\n','foo/.env.js','build/out.c','data.bin','logs/a.txt','secret.txt','private_key.h',
+    'a/'.repeat(32)+'a.c','x'.repeat(256)+'.c',('x'.repeat(250)+'/').repeat(5)+'a.c']) {
+    assert.throws(()=>validateSnapshot([[path,'abc']]));
+  }
+  for (const text of ['a\0b','\r','\x1b[31m','\u202e','\ud800','-----BEGIN OPENSSH PRIVATE KEY-----']) {
+    assert.throws(()=>validateSnapshot([['a.c',text]]));
+  }
+});
+
+test('snapshot size counts exact serialized bytes, JSON escaping and complete file count',async t=>{
+  const budget=192*1024;
+  const base='я\n"\\';
+  const content=base+'x'.repeat(budget-Buffer.byteLength(JSON.stringify([['a.c',base]])));
+  const {root}=await fixture(t,{'a.c':content});
+  const full=await prepareSnapshot(root);
+  assert.equal(Buffer.byteLength(JSON.stringify(full)),budget);
+  assert.equal(full[0][1],content);
+  assert.throws(()=>validateSnapshot([['a.c',content+'x']]));
+  await fs.writeFile(join(root,'a.c'),content+'x');
+  await assert.rejects(prepareSnapshot(root),/подпапку/);
+  const preview=querySnapshot(full,'read_file',{path:'a.c',start_line:2});
+  assert.ok(Buffer.byteLength(preview)<=32768);
+  assert.match(preview,/Вывод сокращён/);
+  await fs.writeFile(join(root,'a.c'),'x'.repeat(1024*1024+1));
+  await assert.rejects(prepareSnapshot(root),/подпапку/);
+  await fs.unlink(join(root,'a.c'));
+  for (let i=0;i<128;i++) await fs.writeFile(join(root,i+'.c'),'');
+  const many=await prepareSnapshot(root);
+  assert.equal(many.length,128);
+  assert.throws(()=>validateSnapshot([...many,['extra.c','']]));
+  await fs.writeFile(join(root,'extra.c'),'');
+  await assert.rejects(prepareSnapshot(root),/подпапку/);
+});
+
+test('snapshots reject system roots, empty folders, interrupted reads and partial directory traversal',async t=>{
+  for (const root of ['/','/tmp','/usr','/usr/lib','/etc','/proc','/sys','/boot','/home',homedir(),'.']) {
+    await assert.rejects(prepareSnapshot(root),/недоступен/);
+  }
+  const {root}=await fixture(t);
+  await assert.rejects(prepareSnapshot(root),/исходников нет/);
+  await fs.writeFile(join(root,'a.c'),'keep');
+  await fs.writeFile(join(root,'b.c'),'missing');
+  const open=fs.open;
+  t.mock.method(fs,'open',async function (file,...rest) {
+    if (file.endsWith('/b.c')) throw Error('EACCES '+root);
+    return open(file,...rest);
+  });
+  await assert.rejects(prepareSnapshot(root),e=>/подпапку/.test(e.message) && !e.message.includes(root));
+  t.mock.restoreAll();
+  await fs.mkdir(join(root,...Array(32).fill('sub')),{recursive:true});
+  await assert.rejects(prepareSnapshot(root),/подпапку/);
 });

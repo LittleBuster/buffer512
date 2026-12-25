@@ -4,7 +4,8 @@ const src=name=>fs.readFileSync(name,'utf8');
 const parts=['#!/usr/bin/env node',"'use strict';","// Буфер 512. Отправка и приём фрагментов исходного кода."];
 const modules={clip:'clip',preferences:'profile',diagnostics:'calibrate',proto:'protocol',
   linux:'linux',updater:'updates',nativeIO:'native',project:'project',
-  mcpTools:'mcp-tools',mcpLink:'mcp-link',mcpServer:'mcp-server'};
+  mcpTools:'mcp-tools',mcpActivity:'mcp-activity',mcpLink:'mcp-link',
+  mcpSession:'mcp-session',mcpMac:'mcp-mac',mcpServer:'mcp-server'};
 const bundled=new Map();
 for(const [variable,name] of Object.entries(modules)) {
   const body=src(name+'.cjs').replace(/require\(['"](\.\/[-a-z]+\.cjs)['"]\)/g,(_,id)=>{

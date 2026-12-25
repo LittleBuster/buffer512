@@ -90,5 +90,5 @@ jobs:
           set -euo pipefail
           sha256sum Clip512-ubuntu-x86_64 Clip512-macOS-arm64.zip > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Буфер 512 · $GITHUB_REF_NAME" --notes 'На Mac с Apple Silicon распакуй ZIP и открой «Буфер 512.app». На Ubuntu Desktop x86-64 разреши запуск файла в свойствах или командой `chmod +x Clip512-ubuntu-x86_64`. Node.js 24 уже внутри. Для запросов к исходникам открой MCP на обеих машинах. На Mac скопируй настройки Codex, на Ubuntu выбери папку и подтверди передачу после предпросмотра. [Инструкция](https://github.com/LittleBuster/buffer512#readme).' \
+            --title "Буфер 512 · $GITHUB_REF_NAME" --notes 'На Mac с Apple Silicon распакуй ZIP и открой «Буфер 512.app». На Ubuntu Desktop x86-64 разреши запуск файла в свойствах или командой `chmod +x Clip512-ubuntu-x86_64`. Node.js 24 уже внутри. Во вкладке MCP появились журнал действий, проверка связи и сессия проекта. На Mac открой «Настройки и связь». На Ubuntu выбери папку, включи «Запомнить проект» и проверь снимок перед отправкой. В Codex вызови open_project. Обнови приложения на обеих машинах и перезапусти Codex. [Инструкция](https://github.com/LittleBuster/buffer512#readme).' \
             Clip512-ubuntu-x86_64 Clip512-macOS-arm64.zip SHA256SUMS.txt

@@ -3,6 +3,7 @@ const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
 const {createApp}=require('./protocol.cjs');
 const {validate}=require('./mcp-tools.cjs');
+const {describe}=require('./mcp-activity.cjs');
 
 const ready=/^B512 READY ([-_A-Za-z0-9]{16})$/;
 const maxText=32768;
@@ -49,13 +50,14 @@ async function exchange(ctx,tag,sendText){
   const {board,platform,signal,id,store,timing={},progress}=ctx;
   const sending=sendText!==undefined;
   const transfer=createApp(channel(board,tag,id,signal),{
-    wait:tag==='Q512'?120000:150000,handshake:15000,...timing,platform,
+    wait:({Q512:120000,H512:120000,J512:15000,K512:60000})[tag]??150000,handshake:15000,...timing,platform,
     store:store && {load(){
       const profile=structuredClone(store.load());
       if(profile)for(const d of [profile.up,profile.down])d.packet=Math.min(512,d.packet);
       return profile;
     }},
-    receiveLimit:tag==='Q512'?maxRequest:200000
+    receiveLimit:tag==='Q512'?maxRequest:
+      (tag==='H512'||tag==='K512'||(tag==='J512'&&ctx.op==='check'))?512:200000
   });
   signal.throwIfAborted();
   try{
@@ -78,7 +80,8 @@ async function stop(ctx){
   if(ctx?.id && (ctx.connected||ctx.platform==='linux')){
     try{
       const current=await ctx.board.read(512);
-      if(current==='B512 READY '+ctx.id || (ctx.connected&&/^[QP]512 /.test(current)))
+      if(current==='B512 READY '+ctx.id || (ctx.invitation && current===ctx.invitation) ||
+        (ctx.connected&&(ctx.op?/^[HJK]512 /:/^[QP]512 /).test(current)))
         await ctx.board.write('B512 STOP '+ctx.id);
     }catch{}
   }
@@ -124,12 +127,13 @@ function createClient(board,{store,timing={}}={}){
 
 // A single, manually armed request. Only local GTK actions can supply a
 // root, initiate filesystem access or authorize the exact preview to send.
-function createGuest(board,{store,query,timing={}}){
+function createGuest(board,{store,query,timing={},activity}){
   let session;
   const initial=()=>({phase:'idle',message:'Выбери папку проекта.',request:'',preview:'',progress:0});
   let state=initial();
   function finish(phase,message){
     clearTimeout(session?.timer);
+    session?.event?.finish(phase==='done'?'done':phase==='idle'?'cancelled':'error');
     session=undefined;
     state={...initial(),phase,message,progress:phase==='done'?1:0};
   }
@@ -144,6 +148,7 @@ function createGuest(board,{store,query,timing={}}){
     if(typeof root!=='string'||!root.startsWith('/')||root.includes('\0'))throw Error('Выбери папку проекта.');
     const controller=new AbortController();
     const ctx=session={board,store,timing,platform:'linux',root,controller,signal:controller.signal,
+      event:activity?.begin('Ожидание разового запроса'),
       id:randomBytes(12).toString('base64url'),progress:p=>{if(session===ctx)state.progress=p}};
     state={...initial(),phase:'waiting',message:'Ожидаю один запрос из Codex на Mac…'};
     launch(ctx,async()=>{
@@ -152,6 +157,8 @@ function createGuest(board,{store,query,timing={}}){
       if(session!==ctx)return;
       const {name,args}=decode(data,['name','args'],maxRequest);
       const request=validate(name,args);
+      ctx.event?.finish();
+      ctx.event=activity?.begin('Согласование · '+describe(name,args));
       Object.assign(ctx,{name,args,connected:true});
       state={...initial(),phase:'request',request,message:'Проверь запрос перед чтением файлов.'};
       ctx.timer=setTimeout(()=>{
@@ -160,6 +167,8 @@ function createGuest(board,{store,query,timing={}}){
     });
   }
   function preview(ctx){
+    ctx.event?.finish();
+    ctx.event=activity?.begin(describe(ctx.name,ctx.args));
     state.phase='loading';
     state.message='Готовлю предпросмотр на Ubuntu…';
     launch(ctx,async()=>{
@@ -167,6 +176,7 @@ function createGuest(board,{store,query,timing={}}){
       try{result=await query(ctx.root,ctx.name,ctx.args);ctx.status='ok'}
       catch(error){result=error.message;ctx.status='error'}
       if(session!==ctx)return;
+      ctx.event?.finish(ctx.status==='error'?'error':'done');
       if(typeof result!=='string'||!result||!result.isWellFormed()||result.includes('\0')||
          Buffer.byteLength(result)>maxText)throw Error('Результат не помещается в 32 КиБ. Уточни запрос.');
       state.preview=result;
@@ -177,6 +187,8 @@ function createGuest(board,{store,query,timing={}}){
   }
   function answer(ctx,decline){
     clearTimeout(ctx.timer);
+    ctx.event?.finish(decline?'cancelled':'done');
+    ctx.event=activity?.begin(decline?'Отправка отказа':'Отправка результата на Mac');
     const data=JSON.stringify({v:1,status:decline?'declined':ctx.status,text:decline?'':state.preview});
     state={...initial(),phase:'sending',message:decline?'Передаю отказ…':'Передаю результат на Mac…'};
     launch(ctx,async()=>{
@@ -202,4 +214,4 @@ function createGuest(board,{store,query,timing={}}){
   }
   return {handle,busy:()=>active.includes(state.phase)};
 }
-module.exports={createGuest,createClient};
+module.exports={createGuest,createClient,exchange,stop,decode};

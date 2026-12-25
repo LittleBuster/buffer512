@@ -22,7 +22,9 @@ fi
 "$node_bin" work/build.cjs
 mkdir -p work/Clip.iconset work/mac-cache
 flags=(-target arm64-apple-macosx13.5 -O -module-cache-path work/mac-cache)
-xcrun swiftc "${flags[@]}" -framework WebKit -framework Cocoa -framework Security work/Main.swift -o work/Clip512
+cp work/Main.swift work/mac-cache/main.swift
+xcrun swiftc "${flags[@]}" -framework WebKit -framework Cocoa -framework Security -framework CryptoKit \
+  work/mac-cache/main.swift work/ProjectVault.swift -o work/Clip512
 xcrun swiftc "${flags[@]}" -framework AppKit work/Icon.swift -o work/icon-maker
 work/icon-maker
 python3 work/package.py "$node_bin"

@@ -1,9 +1,16 @@
 #include "ui.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <glib/gstdio.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* All GTK access, including asynchronous bridge replies, is on the main loop. */
 static struct {
     GtkWidget *window, *tabs[2], *stack, *edit, *meta, *copy, *clear, *help, *mcp;
+    GtkWidget *statusbar, *footer;
     GtkWidget *progress, *message, *count, *hint, *send, *receive, *cancel, *test, *reset;
     GtkWidget *dates, *limits[2][2], *metrics[4], *saved;
     GtkWidget *updates, *popover, *version, *update_msg, *login, *logout, *check, *release;
@@ -14,13 +21,18 @@ static struct {
     const char *action;
 } ui;
 
-/* A single explicit request. Never share state or a text buffer with the editor. */
+/* MCP previews are independent of the text editor, even while retaining a folder. */
 static struct {
-    GtkWidget *dialog, *directory, *choose, *status, *progress, *request, *preview;
+    GtkWidget *panel, *directory, *choose, *status, *progress, *request, *preview;
     GtkWidget *listen, *inspect, *approve, *decline, *close;
-    char *root;
+    GtkWidget *heading, *notice, *folder, *summary, *prepare, *share, *probe, *actions;
+    GtkWidget *options, *remember, *forget;
+    GtkWidget *journal, *clear, *table, *empty;
+    GtkListStore *rows;
+    struct json_object *events;
+    char *root, *saved_root;
     guint seq, review_ticks;
-    gboolean polling;
+    gboolean polling, saved_review, saving;
 } mcp;
 
 GtkWindow *ui_window(void) { return ui.window ? GTK_WINDOW(ui.window) : NULL; }
@@ -47,6 +59,10 @@ static const char css[] =
     "#clip512 #code, #clip512 #code text { color:#ecf1f7; background:#12161a;"
     "font:14px Monospace; caret-color:#83e5c1; }"
     "#clip512 #code text selection { background:#336561; color:white; }"
+    "#clip512 treeview { background:#12161a; color:#e9edf4; font:13px Sans; }"
+    "#clip512 treeview header button { background:#20262d; border:none; border-radius:0;"
+    "padding:4px 8px; min-height:18px; }"
+    "#clip512 treeview header button label { color:#a1acb9; font-size:12px; }"
     "#clip512 progressbar trough { background:#303842; min-height:4px; border:0; }"
     "#clip512 progressbar progress { background:#83e5c1; min-height:4px; border:0; }";
 
@@ -95,7 +111,7 @@ static GtkWidget *button(GtkWidget *parent, const char *id, const char *text, co
 }
 
 static void controls(void) {
-    gboolean waiting = ui.command != 0, lock = ui.busy || waiting || mcp.dialog || ui.mcp_cancel;
+    gboolean waiting = ui.command != 0, lock = ui.busy || waiting || mcp.panel || ui.mcp_cancel;
     gboolean enabled = ui.ready && !lock;
     gtk_text_view_set_editable(GTK_TEXT_VIEW(ui.edit), !lock);
     gtk_widget_set_sensitive(ui.clear, !lock && ui.has_text);
@@ -105,11 +121,13 @@ static void controls(void) {
     gtk_widget_set_sensitive(ui.test, enabled);
     gtk_widget_set_sensitive(ui.reset, enabled);
     gtk_widget_set_sensitive(ui.cancel, !waiting);
-    gtk_widget_set_sensitive(ui.tabs[0], !lock);
-    gtk_widget_set_sensitive(ui.tabs[1], !lock);
+    gtk_widget_set_sensitive(ui.tabs[0], !lock || mcp.panel);
+    gtk_widget_set_sensitive(ui.tabs[1], !lock || mcp.panel);
     gtk_widget_set_sensitive(ui.help, !lock);
     gtk_widget_set_sensitive(ui.updates, !lock);
-    gtk_widget_set_sensitive(ui.mcp, enabled);
+    gtk_widget_set_sensitive(ui.mcp, enabled || mcp.panel);
+    gtk_widget_set_visible(ui.statusbar, !mcp.panel);
+    gtk_widget_set_visible(ui.footer, !mcp.panel);
     gtk_widget_set_visible(ui.send, !ui.testing && !ui.busy);
     gtk_widget_set_visible(ui.receive, !ui.testing && !ui.busy);
     gtk_widget_set_visible(ui.test, ui.testing && !ui.busy);
@@ -199,6 +217,8 @@ static void clicked(GtkButton *button_widget, gpointer data) {
     else if (g_str_equal(id, "editorTab") || g_str_equal(id, "testTab")) {
         ui.testing = g_str_equal(id, "testTab");
         gtk_stack_set_visible_child_name(GTK_STACK(ui.stack), ui.testing ? "test" : "code");
+        if (mcp.panel) gtk_widget_destroy(mcp.panel);
+        style(ui.mcp, "selected", FALSE);
         style(ui.tabs[0], "selected", !ui.testing);
         style(ui.tabs[1], "selected", ui.testing);
         controls();
@@ -237,7 +257,7 @@ static void clicked(GtkButton *button_widget, gpointer data) {
 
 static gboolean poll(gpointer unused) {
     (void)unused;
-    if (mcp.dialog) {
+    if (mcp.panel) {
         /* During review check only for expiry. No clipboard access is requested. */
         if (!mcp.seq && (mcp.polling || (mcp.review_ticks && ++mcp.review_ticks >= 7)))
             mcp.seq = bridge_send("mcpState", NULL);
@@ -329,7 +349,7 @@ void ui_reply(Json *msg) {
         controls();
         return;
     }
-    if (seq && mcp.dialog && seq == mcp.seq) {
+    if (seq && mcp.panel && seq == mcp.seq) {
         mcp.seq = 0;
         show_mcp(get(msg, "mcp"));
         return;
@@ -385,6 +405,73 @@ static GtkWidget *scroll(GtkWidget *child, gboolean horizontal) {
     return w;
 }
 
+/* The sole Ubuntu preference is a local path. Never stat or open that project on restore. */
+static gboolean valid_folder(const char *path) {
+    if (!path || !g_path_is_absolute(path) || strlen(path) > 4096 ||
+        !g_utf8_validate(path, -1, NULL)) return FALSE;
+    for (const char *p = path; *p; p = g_utf8_next_char(p)) {
+        gunichar c = g_utf8_get_char(p);
+        if (g_unichar_iscntrl(c) || g_unichar_type(c) == G_UNICODE_FORMAT) return FALSE;
+    }
+    return TRUE;
+}
+
+static int folder_config(gboolean create) {
+    g_autofree char *dir = g_build_filename(g_get_user_config_dir(), "clip512", NULL);
+    if (create && g_mkdir_with_parents(dir, 0700) != 0) return -1;
+    int fd = g_open(dir, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW, 0);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) || st.st_uid != geteuid() || (st.st_mode & 0022)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static char *load_folder(void) {
+    int dir = folder_config(FALSE);
+    if (dir < 0) return NULL;
+    int fd = openat(dir, "mcp-folder", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    close(dir);
+    if (fd < 0) return NULL;
+    struct stat st;
+    char path[4097];
+    ssize_t n = -1;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+        st.st_nlink == 1 && !(st.st_mode & 0077) && st.st_size > 0 && st.st_size <= 4096)
+        n = read(fd, path, sizeof(path));
+    close(fd);
+    if (n <= 0 || n != st.st_size || memchr(path, 0, n)) return NULL;
+    path[n] = 0;
+    return valid_folder(path) ? g_strdup(path) : NULL;
+}
+
+static gboolean store_folder(const char *path) {
+    if (path && !valid_folder(path)) return FALSE;
+    int dir = folder_config(TRUE);
+    if (dir < 0) return FALSE;
+    gboolean ok = FALSE;
+    if (path) {
+        g_autofree char *tmp = g_uuid_string_random();
+        int fd = openat(dir, tmp, O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd >= 0) {
+            ssize_t n = write(fd, path, strlen(path));
+            ok = !close(fd) && n == (ssize_t)strlen(path) && !renameat(dir, tmp, dir, "mcp-folder");
+            if (!ok) unlinkat(dir, tmp, 0);
+        }
+    } else ok = !unlinkat(dir, "mcp-folder", 0) || errno == ENOENT;
+    close(dir);
+    return ok;
+}
+
+static void display_folder(void) {
+    set(mcp.directory, mcp.root ? mcp.root : "Папка не выбрана");
+    gtk_widget_set_tooltip_text(mcp.directory, mcp.root);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mcp.remember),
+        mcp.root && !g_strcmp0(mcp.root, mcp.saved_root));
+}
+
 static GtkWidget *mcp_text(GtkWidget *parent, gint height, gboolean expand) {
     GtkWidget *w = gtk_text_view_new();
     gtk_widget_set_name(w, "code");
@@ -411,22 +498,145 @@ static void mcp_render(GtkWidget *pane, const char *text) {
     gtk_text_view_scroll_to_mark(view, gtk_text_buffer_get_insert(buffer), 0, TRUE, 0, 0);
 }
 
+enum { LOG_START, LOG_ACTION, LOG_DURATION, LOG_STATUS, LOG_COLOR, LOG_COLS };
+
+static void journal_panel(GtkWidget *parent) {
+    mcp.journal = add(parent, box(GTK_ORIENTATION_VERTICAL, 5, 0), TRUE);
+    GtkWidget *head = add(mcp.journal, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
+    add(head, label("Журнал MCP", "title", FALSE), TRUE);
+    mcp.clear = button(head, "mcpClearLog", "Очистить", "flat");
+    mcp.empty = add(mcp.journal, label("Здесь появятся операции на Ubuntu.", "muted", TRUE), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(mcp.empty), 0.5f);
+    mcp.rows = gtk_list_store_new(LOG_COLS, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING,
+                                  G_TYPE_STRING, G_TYPE_STRING);
+    GtkTreeView *view = GTK_TREE_VIEW(gtk_tree_view_new_with_model(GTK_TREE_MODEL(mcp.rows)));
+    g_object_unref(mcp.rows); /* Owned by the view. */
+    gtk_tree_view_set_enable_search(view, FALSE);
+    gtk_tree_view_set_headers_clickable(view, FALSE);
+    gtk_tree_selection_set_mode(gtk_tree_view_get_selection(view), GTK_SELECTION_NONE);
+    const char *titles[] = {"Начало", "Действие", "Длительность", "Результат"};
+    const int widths[] = {96, 140, 136, 120};
+    for (int i = 0; i < LOG_COLOR; i++) {
+        GtkCellRenderer *cell = gtk_cell_renderer_text_new();
+        g_object_set(cell, "ellipsize", PANGO_ELLIPSIZE_END, "xpad", 8u, "ypad", 5u, NULL);
+        GtkTreeViewColumn *column = gtk_tree_view_column_new_with_attributes(
+            titles[i], cell, "text", i, NULL);
+        if (i == LOG_STATUS) gtk_tree_view_column_add_attribute(column, cell, "foreground", LOG_COLOR);
+        gtk_tree_view_column_set_sizing(column, GTK_TREE_VIEW_COLUMN_FIXED);
+        gtk_tree_view_column_set_fixed_width(column, widths[i]);
+        gtk_tree_view_column_set_expand(column, i == LOG_ACTION);
+        gtk_tree_view_append_column(view, column);
+    }
+    mcp.table = add(mcp.journal, scroll(GTK_WIDGET(view), FALSE), TRUE);
+    gtk_widget_set_size_request(mcp.table, -1, 76);
+}
+
+static int event_count(Json *events) {
+    return json_object_is_type(events, json_type_array) ? MIN(json_object_array_length(events), 100) : 0;
+}
+
+/* Newest first. Update rows in place so repeated polls never rebuild or scroll the list. */
+static void journal_update(Json *events) {
+    if (!json_object_is_type(events, json_type_array)) return;
+    int count = event_count(events), previous = event_count(mcp.events);
+    GtkTreeIter iter;
+    GtkTreeModel *model = GTK_TREE_MODEL(mcp.rows);
+    while (gtk_tree_model_iter_nth_child(model, &iter, NULL, count))
+        gtk_list_store_remove(mcp.rows, &iter);
+    for (int i = 0; i < count; i++) {
+        Json *event = json_object_array_get_idx(events, count-1-i);
+        const char *status = str(event, "status");
+        gboolean running = g_str_equal(status, "running");
+        gboolean same = i < previous && json_object_equal(
+            event, json_object_array_get_idx(mcp.events, previous-1-i));
+        if (same && !running) continue;
+        if (!gtk_tree_model_iter_nth_child(model, &iter, NULL, i))
+            gtk_list_store_append(mcp.rows, &iter);
+        gint64 start = json_object_get_int64(get(event, "start"));
+        gint64 end = running ? g_get_real_time() / 1000 : json_object_get_int64(get(event, "end"));
+        gint64 ms = MAX(end-start, 0);
+        g_autofree char *duration = ms < 1000 ? g_strdup_printf("%" G_GINT64_FORMAT " мс", ms) :
+            ms < 60000 ? g_strdup_printf("%.2f с", ms / 1000.0) :
+            g_strdup_printf("%" G_GINT64_FORMAT " мин %02d с", ms / 60000, (int)(ms / 1000 % 60));
+        if (same) {
+            gtk_list_store_set(mcp.rows, &iter, LOG_DURATION, duration, -1);
+            continue;
+        }
+        g_autoptr(GDateTime) time = g_date_time_new_from_unix_local(start / 1000);
+        g_autofree char *clock = time ? g_date_time_format(time, "%H:%M:%S") : NULL;
+        gboolean ok = g_str_equal(status, "done"), error = g_str_equal(status, "error");
+        gtk_list_store_set(mcp.rows, &iter, LOG_START, clock ? clock : "—",
+            LOG_ACTION, str(event, "action"), LOG_DURATION, duration,
+            LOG_STATUS, running ? "В работе" : ok ? "Готово" : error ? "Ошибка" : "Отменено",
+            LOG_COLOR, ok ? "#83e5c1" : error ? "#ffb1ab" : running ? "#d6e9ff" : "#a1acb9", -1);
+    }
+    if (mcp.events) json_object_put(mcp.events);
+    mcp.events = json_object_get(events);
+}
+
 static void show_mcp(Json *state) {
+    journal_update(get(state, "log"));
     const char *phase = state ? str(state, "phase") : "idle";
     gboolean request = g_str_equal(phase, "request"), preview = g_str_equal(phase, "preview");
+    gboolean review = g_str_equal(phase, "review"), probing = g_str_equal(phase, "probing");
+    gboolean inviting = g_str_equal(phase, "inviting"), displaying = preview || review;
     gboolean error = g_str_equal(phase, "error"), done = g_str_equal(phase, "done");
     gboolean ready = g_str_equal(phase, "idle") || error || done;
+    gboolean retain = review && json_object_get_boolean(get(state, "saved"));
     gboolean still_reviewing = mcp.review_ticks &&
         ((request && gtk_widget_get_visible(mcp.inspect)) ||
-         (preview && gtk_widget_get_visible(mcp.approve)));
-    mcp.review_ticks = request || preview ? 1 : 0;
+         (preview && gtk_widget_get_visible(mcp.approve)) ||
+         (review && retain == mcp.saved_review && gtk_widget_get_visible(mcp.share)));
+    mcp.review_ticks = request || displaying ? 1 : 0;
     if (still_reviewing) return; /* Keep keyboard focus, selection and scroll position. */
-    mcp.polling = g_str_equal(phase, "waiting") || g_str_equal(phase, "loading") ||
-                  g_str_equal(phase, "sending");
-    set(mcp.status, state ? str(state, "message") : "Выбери папку проекта для поиска и чтения.");
-    style(mcp.status, "good", done);
-    style(mcp.status, "bad", error);
+    mcp.saved_review = retain;
+    gboolean save_failed = FALSE;
+    if (done && mcp.saving && mcp.root && json_object_get_boolean(get(state, "saved"))) {
+        save_failed = !store_folder(mcp.root);
+        if (!save_failed) {
+            g_free(mcp.saved_root);
+            mcp.saved_root = g_strdup(mcp.root);
+        }
+    }
+    if (ready) mcp.saving = FALSE;
+    mcp.polling = probing || inviting || g_str_equal(phase, "waiting") ||
+                  g_str_equal(phase, "loading") || g_str_equal(phase, "sending");
+    set(mcp.heading, review ? "Проверь снимок проекта" :
+        probing ? "Проверка связи с Mac" : "Исходники проекта");
+    const char *notice = "Во время обмена ничего не копируй на обоих компьютерах.";
+    if (ready)
+        notice = "В сессии ты один раз подтверждаешь передачу снимка для поиска на Mac. "
+                 "Для разового запроса подтверждаешь только ответ. Обмен заменит содержимое буфера.";
+    else if (retain)
+        notice = "После подтверждения весь показанный снимок заменит предыдущий на Mac. "
+                 "MCP хранит его зашифрованным до удаления через close_project. "
+                 "Поиск на Mac без автосинхронизации. Ubuntu запомнит только путь. Проверь код и пути на секреты.";
+    else if (review)
+        notice = "После подтверждения весь показанный снимок попадёт в память MCP на Mac на 30 минут. "
+                 "Поиск работает на Mac без автосинхронизации. Проверь пути и текст на наличие секретов.";
+    else if (probing)
+        notice = "Проверка использует буфер обмена без передачи кода и имён файлов.";
+    else if (request || preview)
+        notice = "Перед отправкой ответа на Mac проверь, что в нём нет секретов.";
+    set(mcp.notice, notice);
+    style(mcp.notice, "muted", !review);
+    const char *status = state && !g_str_equal(phase, "idle") ? str(state, "message") :
+        mcp.root ? "Выбери сессию проекта или разовый запрос." : "Выбери папку проекта для поиска и чтения.";
+    set(mcp.status, save_failed ? "Снимок получен на Mac. Не удалось запомнить путь на Ubuntu." : status);
+    style(mcp.status, "good", done && !save_failed);
+    style(mcp.status, "bad", error || save_failed);
+    gtk_widget_set_visible(mcp.folder, !probing);
+    gtk_widget_set_visible(mcp.choose, ready);
     gtk_widget_set_sensitive(mcp.choose, ready);
+    gtk_widget_set_visible(mcp.options, ready);
+    gtk_widget_set_sensitive(mcp.options, ready);
+    gtk_widget_set_sensitive(mcp.remember, ready && mcp.root);
+    gtk_widget_set_visible(mcp.forget, ready && mcp.saved_root);
+    gtk_widget_set_visible(mcp.probe, ready);
+    gtk_widget_set_sensitive(mcp.probe, ready);
+    gtk_widget_set_sensitive(mcp.actions, TRUE);
+    gtk_widget_set_visible(mcp.prepare, ready);
+    gtk_widget_set_sensitive(mcp.prepare, ready && mcp.root);
     gtk_widget_set_visible(mcp.listen, ready);
     gtk_widget_set_sensitive(mcp.listen, ready && mcp.root);
     gtk_widget_set_visible(mcp.inspect, request);
@@ -435,53 +645,61 @@ static void show_mcp(Json *state) {
     gtk_widget_set_sensitive(mcp.decline, request || preview);
     gtk_widget_set_visible(mcp.approve, preview);
     gtk_widget_set_sensitive(mcp.approve, preview);
-    gtk_button_set_label(GTK_BUTTON(mcp.close), ready ? "Закрыть" : "Отменить");
+    gtk_widget_set_visible(mcp.share, review);
+    gtk_widget_set_sensitive(mcp.share, review && mcp.root && *str(state, "preview"));
+    gtk_widget_set_visible(mcp.close, !ready);
+    gtk_widget_set_sensitive(mcp.close, !ready);
+    gboolean has_log = event_count(mcp.events) > 0;
+    gtk_widget_set_visible(mcp.journal, !displaying && !request);
+    gtk_widget_set_visible(mcp.table, has_log);
+    gtk_widget_set_visible(mcp.empty, !has_log);
+    gtk_widget_set_sensitive(mcp.clear, ready && has_log);
     gtk_widget_set_visible(mcp.progress, mcp.polling);
     if (mcp.polling) {
         double progress = json_object_get_double(get(state, "progress"));
         if (progress > 0) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(mcp.progress), progress);
         else gtk_progress_bar_pulse(GTK_PROGRESS_BAR(mcp.progress));
     }
-    mcp_render(mcp.request, *str(state, "request") ? str(state, "request") :
-        "Здесь появится один запрос с Mac. Сначала проверь его параметры, затем реши, "
-        "какие данные можно передать.");
-    gboolean was_previewing = gtk_widget_get_visible(mcp.preview);
-    gtk_widget_set_visible(mcp.preview, preview);
-    if (was_previewing && !preview && gtk_widget_get_visible(mcp.dialog)) {
-        gint width;
-        gtk_window_get_size(GTK_WINDOW(mcp.dialog), &width, NULL);
-        gtk_window_resize(GTK_WINDOW(mcp.dialog), width, 1);
-    }
-    mcp_render(mcp.preview, preview ? str(state, "preview") : "");
+    set(mcp.summary, review ? str(state, "request") : "");
+    gtk_widget_set_visible(mcp.summary, review);
+    gtk_widget_set_visible(mcp.request, request || preview);
+    mcp_render(mcp.request, request || preview ? str(state, "request") : "");
+    gtk_widget_set_visible(mcp.preview, displaying);
+    mcp_render(mcp.preview, displaying ? str(state, "preview") : "");
     if (preview) gtk_widget_grab_focus(mcp.decline);
+    if (review) gtk_widget_grab_focus(mcp.close);
 }
 
 static void mcp_folder_chosen(GtkDialog *chooser, gint response, gpointer unused) {
     (void)unused;
-    if (mcp.dialog && response == GTK_RESPONSE_ACCEPT) {
+    if (mcp.panel && response == GTK_RESPONSE_ACCEPT) {
         g_autofree char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
         g_clear_pointer(&mcp.root, g_free);
-        if (path && g_path_is_absolute(path) && g_utf8_validate(path, -1, NULL)) {
-            mcp.root = g_steal_pointer(&path);
-        }
-        set(mcp.directory, mcp.root ? mcp.root : "Папка не выбрана");
-        gtk_widget_set_tooltip_text(mcp.directory, mcp.root);
+        if (valid_folder(path)) mcp.root = g_steal_pointer(&path);
+        display_folder();
         show_mcp(NULL);
-        set(mcp.status, mcp.root ? "Нажми «Принять запрос» и вызови инструмент в Codex." :
-                                  "Выбери локальную папку с путём в UTF-8.");
+        if (!mcp.root) set(mcp.status, "Выбери локальную папку с путём в UTF-8.");
     }
     gtk_widget_destroy(GTK_WIDGET(chooser));
 }
 
 static void mcp_click(GtkWidget *widget, const char *action) {
-    if (!mcp.dialog || !gtk_widget_is_sensitive(widget)) return;
-    if (widget == mcp.close) {
-        gtk_widget_destroy(mcp.dialog);
+    if (!mcp.panel || !gtk_widget_is_sensitive(widget) || !gtk_widget_get_visible(widget)) return;
+    if (widget == mcp.forget) {
+        if (!store_folder(NULL)) {
+            set(mcp.status, "Не удалось удалить сохранённый путь на Ubuntu.");
+            style(mcp.status, "bad", TRUE);
+            return;
+        }
+        if (!g_strcmp0(mcp.root, mcp.saved_root)) g_clear_pointer(&mcp.root, g_free);
+        g_clear_pointer(&mcp.saved_root, g_free);
+        display_folder();
+        show_mcp(NULL);
+        set(mcp.status, "Путь удалён на Ubuntu. Чтобы удалить снимок на Mac, вызови close_project.");
         return;
     }
-    if (!gtk_widget_get_visible(widget)) return;
     if (widget == mcp.choose) {
-        GtkWidget *chooser = gtk_file_chooser_dialog_new("Выбери папку проекта", GTK_WINDOW(mcp.dialog),
+        GtkWidget *chooser = gtk_file_chooser_dialog_new("Выбери папку проекта", ui_window(),
             GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "Отмена", GTK_RESPONSE_CANCEL,
             "Выбрать", GTK_RESPONSE_ACCEPT, NULL);
         gtk_window_set_modal(GTK_WINDOW(chooser), TRUE);
@@ -492,65 +710,84 @@ static void mcp_click(GtkWidget *widget, const char *action) {
         gtk_widget_show(chooser);
         return;
     }
-    if (!mcp.root) return;
+    if (!mcp.root && widget != mcp.probe && widget != mcp.clear && widget != mcp.close) return;
     mcp.review_ticks = 0;
-    mcp.seq = bridge_send(action, widget == mcp.listen ? mcp.root : NULL);
+    if (widget == mcp.prepare && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.remember)))
+        action = "mcpPrepareSaved";
+    mcp.saving = widget == mcp.share && mcp.saved_review;
+    mcp.seq = bridge_send(action, widget == mcp.listen || widget == mcp.prepare ? mcp.root : NULL);
     gtk_widget_set_sensitive(mcp.choose, FALSE);
-    gtk_widget_set_sensitive(mcp.listen, FALSE);
-    gtk_widget_set_sensitive(mcp.inspect, FALSE);
-    gtk_widget_set_sensitive(mcp.approve, FALSE);
-    gtk_widget_set_sensitive(mcp.decline, FALSE);
+    gtk_widget_set_sensitive(mcp.options, FALSE);
+    gtk_widget_set_sensitive(mcp.probe, FALSE);
+    gtk_widget_set_sensitive(mcp.actions, FALSE);
+    gtk_widget_set_sensitive(mcp.clear, FALSE);
+    if (widget == mcp.close) gtk_widget_set_sensitive(mcp.close, FALSE);
     set(mcp.status, mcp.seq ? "Выполняю…" : "Нет связи с приложением.");
 }
 
 static void mcp_closed(GtkWidget *widget, gpointer unused) {
     (void)widget;
     (void)unused;
-    /* A pending receive or preview must never update a newly opened window. */
-    ui.mcp_cancel = bridge_send("mcpCancel", NULL);
+    /* A pending receive or preview must never update a reopened tab. */
+    if (ui.window) ui.mcp_cancel = bridge_send("mcpCancel", NULL);
     g_free(mcp.root);
+    g_free(mcp.saved_root);
+    if (mcp.events) json_object_put(mcp.events);
     memset(&mcp, 0, sizeof(mcp));
     if (ui.window) controls();
 }
 
 static void open_mcp(void) {
-    if (mcp.dialog || !gtk_widget_is_sensitive(ui.mcp)) return;
+    if (mcp.panel || !gtk_widget_is_sensitive(ui.mcp)) return;
     ui.polling = 0;
-    mcp.dialog = gtk_dialog_new();
-    gtk_widget_set_name(mcp.dialog, "clip512");
-    GtkWindow *window = GTK_WINDOW(mcp.dialog);
-    gtk_window_set_title(window, "Буфер 512 · MCP");
-    gtk_window_set_transient_for(window, ui_window());
-    gtk_window_set_destroy_with_parent(window, TRUE);
-    gtk_window_set_modal(window, TRUE);
-    gtk_window_set_default_size(window, 660, -1);
-    g_signal_connect_swapped(window, "response", G_CALLBACK(gtk_widget_destroy), window);
-    g_signal_connect(window, "destroy", G_CALLBACK(mcp_closed), NULL);
-    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(window));
-    GtkWidget *body = add(area, box(GTK_ORIENTATION_VERTICAL, 10, 14), TRUE);
-    add(body, label("Исходники проекта", "title", FALSE), FALSE);
-    add(body, label("Обмен заменит содержимое буфера. Перед отправкой на Mac проверь, "
-        "что в результате нет секретов.", "muted", TRUE), FALSE);
-    GtkWidget *folder = add(body, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
-    mcp.directory = add(folder, label("Папка не выбрана", NULL, FALSE), TRUE);
+    GtkWidget *body = mcp.panel = box(GTK_ORIENTATION_VERTICAL, 7, 12);
+    gtk_stack_add_named(GTK_STACK(ui.stack), body, "mcp");
+    g_signal_connect(body, "destroy", G_CALLBACK(mcp_closed), NULL);
+    style(ui.tabs[0], "selected", FALSE);
+    style(ui.tabs[1], "selected", FALSE);
+    style(ui.mcp, "selected", TRUE);
+    GtkWidget *header = add(body, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
+    mcp.heading = add(header, label("", "title", FALSE), TRUE);
+    mcp.probe = button(header, "mcpProbe", "Проверить связь", "flat");
+    gtk_widget_set_tooltip_text(mcp.probe, "Проверить обмен с Mac без передачи кода");
+    mcp.notice = add(body, label("", "muted", TRUE), FALSE);
+    gtk_label_set_max_width_chars(GTK_LABEL(mcp.notice), 68);
+    mcp.folder = add(body, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
+    mcp.directory = add(mcp.folder, label("Папка не выбрана", NULL, FALSE), TRUE);
     gtk_label_set_ellipsize(GTK_LABEL(mcp.directory), PANGO_ELLIPSIZE_MIDDLE);
     gtk_label_set_max_width_chars(GTK_LABEL(mcp.directory), 36);
-    mcp.choose = button(folder, "mcpChoose", "Выбрать папку", NULL);
+    mcp.choose = button(mcp.folder, "mcpChoose", "Выбрать папку", NULL);
+    mcp.options = add(body, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
+    mcp.remember = add(mcp.options, gtk_check_button_new_with_label("Запомнить проект"), FALSE);
+    gtk_widget_set_tooltip_text(mcp.remember, "Для сессии Ubuntu запомнит только путь. "
+        "MCP сохранит одобренный снимок на Mac в зашифрованном виде до удаления через close_project.");
+    add(mcp.options, label("", NULL, FALSE), TRUE);
+    mcp.forget = button(mcp.options, "mcpForget", "Забыть папку", "flat");
+    gtk_widget_set_tooltip_text(mcp.forget, "Удалить путь на Ubuntu. Снимок на Mac останется доступен.");
+    mcp.summary = add(body, label("", "good", TRUE), FALSE);
     mcp.request = mcp_text(body, 74, FALSE);
-    mcp.preview = mcp_text(body, 150, TRUE);
+    mcp.preview = mcp_text(body, 108, TRUE);
     mcp.progress = add(body, gtk_progress_bar_new(), FALSE);
     mcp.status = add(body, label("", NULL, TRUE), FALSE);
-    GtkWidget *actions = add(body, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
-    mcp.close = button(actions, "mcpClose", "Закрыть", "flat");
-    mcp.inspect = button(actions, "mcpPreview", "Показать результат", "primary");
-    add(actions, label("", NULL, FALSE), TRUE);
-    mcp.decline = button(actions, "mcpDecline", "Отклонить", NULL);
-    mcp.approve = button(actions, "mcpApprove", "Отправить на Mac", "primary");
-    mcp.listen = button(actions, "mcpListen", "Принять запрос", "primary");
+    GtkWidget *footer = add(body, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
+    mcp.close = button(footer, "mcpCancel", "Отменить", "flat");
+    mcp.actions = add(footer, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), TRUE);
+    mcp.inspect = button(mcp.actions, "mcpPreview", "Показать результат", "primary");
+    mcp.share = button(mcp.actions, "mcpShare", "Поделиться снимком", "primary");
+    add(mcp.actions, label("", NULL, FALSE), TRUE);
+    mcp.decline = button(mcp.actions, "mcpDecline", "Отклонить", NULL);
+    mcp.approve = button(mcp.actions, "mcpApprove", "Отправить на Mac", "primary");
+    mcp.listen = button(mcp.actions, "mcpListen", "Принять запрос", NULL);
+    mcp.prepare = button(mcp.actions, "mcpPrepare", "Сессия проекта", "primary");
+    journal_panel(body);
+    mcp.saved_root = load_folder();
+    mcp.root = g_strdup(mcp.saved_root);
+    display_folder();
     controls();
     gtk_widget_show_all(body);
     show_mcp(NULL);
-    gtk_widget_show(mcp.dialog);
+    gtk_stack_set_visible_child_name(GTK_STACK(ui.stack), "mcp");
+    mcp.seq = bridge_send("mcpState", NULL);
 }
 
 static GtkWidget *editor_panel(void) {
@@ -673,7 +910,7 @@ void ui_init(void) {
     gtk_widget_set_margin_start(ui.tabs[0], 10);
     ui.tabs[1] = button(header, "testTab", "Тест буфера", NULL);
     ui.mcp = button(header, "mcp", "MCP", NULL);
-    gtk_widget_set_tooltip_text(ui.mcp, "Принять запрос Codex к исходникам проекта");
+    gtk_widget_set_tooltip_text(ui.mcp, "Сессия проекта, разовый запрос и проверка связи с Mac");
     add(header, label("", NULL, FALSE), TRUE);
     ui.updates = button(header, "updates", "Обновления", "flat");
     ui.help = button(header, "help", "Как передать", "flat");
@@ -685,12 +922,12 @@ void ui_init(void) {
     gtk_stack_add_named(GTK_STACK(ui.stack), editor_panel(), "code");
     gtk_stack_add_named(GTK_STACK(ui.stack), test_panel(), "test");
     ui.progress = add(panel, gtk_progress_bar_new(), FALSE);
-    GtkWidget *status = add(panel, box(GTK_ORIENTATION_HORIZONTAL, 12, 14), FALSE);
+    GtkWidget *status = ui.statusbar = add(panel, box(GTK_ORIENTATION_HORIZONTAL, 12, 14), FALSE);
     ui.message = add(status, label("Запуск…", NULL, TRUE), TRUE);
     gtk_widget_set_name(ui.message, "message");
     ui.count = add(status, label("", "muted", FALSE), FALSE);
 
-    GtkWidget *footer = add(root, box(GTK_ORIENTATION_HORIZONTAL, 10, 0), FALSE);
+    GtkWidget *footer = ui.footer = add(root, box(GTK_ORIENTATION_HORIZONTAL, 10, 0), FALSE);
     ui.hint = add(footer, label("", "muted", TRUE), TRUE);
     ui.cancel = button(footer, "cancel", "Остановить", NULL);
     ui.test = button(footer, "test", "Начать тест", "primary");
