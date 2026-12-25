@@ -12,6 +12,7 @@ const {relativeParts,isSource,sourceText,openEntry,readSource}=require('./projec
 const {readEditState,applyEditBatch,projectIdentity,ChangeError}=require('./project-change.cjs');
 const {identifierTokens}=require('./c-outline.cjs');
 const {validateAdvancedEdit}=require('./edit-tools.cjs');
+const {bundledTool}=require('./bundled-llvm.cjs');
 
 const maxFile=96*1024,checkpointLimit=6*1024*1024;
 const cSource=/\.(?:c|h|cc|hh|cpp|hpp|cxx|hxx|inl|inc|ipp)$/i;
@@ -282,9 +283,13 @@ async function rollbackRows(root,args,options,read){
   return result;
 }
 
-// Resolve only the installed formatter. It gets bytes on stdin, a synthetic
-// extension, a named built-in style and no project/user startup environment.
+// Only an unpackaged development run uses a system copy. The formatter gets
+// stdin, a synthetic extension, a built-in style and no project configuration.
 async function formatter(){
+  try{
+    const embedded=await bundledTool('clang-format');
+    if(embedded)return embedded;
+  }catch{throw new EditError('Не удалось распаковать встроенный clang-format. Проверь место на диске и целостность Buffer512.')}
   const linux=type()==='Linux';
   const candidates=linux?['/usr/bin/clang-format',...Array.from({length:13},(_,i)=>'/usr/bin/clang-format-'+(24-i))]:
     ['/opt/homebrew/bin/clang-format','/usr/local/bin/clang-format','/usr/bin/clang-format'];

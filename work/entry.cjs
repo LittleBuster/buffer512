@@ -35,6 +35,7 @@ async function start(){
     const packet=proto.encode(test);
     const f=packet.start.split(' ');
     if(proto.decode(packet.chunks,+f[4],f[5])!==test)throw Error('Ошибка самопроверки.');
+    if(bundledLLVM.packaged)await llvmSmoke.verify();
     console.log('Буфер 512 '+appVersion+' · Node.js '+process.version+' · '+process.arch+' · '+board.backend+' · тест сжатия и SHA-256 пройден.');
     return;
   }

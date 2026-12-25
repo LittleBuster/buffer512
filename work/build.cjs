@@ -7,9 +7,9 @@ const modules={clip:'clip',preferences:'profile',diagnostics:'calibrate',proto:'
   mcpTools:'mcp-tools',indexTools:'index-tools',gitTools:'git-tools',analysisTools:'analysis-tools',
   editTools:'edit-tools',memoryTools:'memory-tools',devTools:'dev-tools',
   mcpActivity:'mcp-activity',mcpLink:'mcp-link',projectChange:'project-change',outline:'c-outline',
-  analysisClangd:'analysis-clangd',analysisPP:'analysis-pp',analysis:'analysis',
+  bundledLLVM:'bundled-llvm',analysisClangd:'analysis-clangd',analysisPP:'analysis-pp',analysis:'analysis',
   projectIndex:'project-index',gitProject:'git-project',projectMemory:'project-memory',advancedEdits:'advanced-edits',
-  sessionTransfer:'session-transfer',sessionOperations:'session-operations',
+  llvmSmoke:'llvm-smoke',sessionTransfer:'session-transfer',sessionOperations:'session-operations',
   mcpChange:'mcp-change',mcpEdits:'mcp-edits',
   mcpSession:'mcp-session',mcpMac:'mcp-mac',mcpServer:'mcp-server'};
 const bundled=new Map();

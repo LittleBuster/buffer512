@@ -6,8 +6,12 @@ const {rmSync}=require('node:fs');
 const {join}=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {spawn}=require('node:child_process');
-const unavailable='Нужен системный clangd с поддержкой LLVM VFS. На Ubuntu установи пакет clangd.';
+const {packaged,bundledTool}=require('./bundled-llvm.cjs');
+const unavailable=packaged?'Встроенный clangd не завершил анализ. Проверь целостность Buffer512 и права запуска в кэше.':
+  'Нужен системный clangd с поддержкой LLVM VFS. На Ubuntu установи пакет clangd.';
 async function executable(){
+  const embedded=await bundledTool('clangd');
+  if(embedded)return embedded;
   for(const name of ['clangd',...Array.from({length:11},(_,n)=>'clangd-'+(24-n))]){
     const target='/usr/bin/'+name;
     try{await fs.access(target,fs.constants.X_OK);return target}catch{}
@@ -92,7 +96,11 @@ function consult(exe,temp,document,text,language,position,signal){
 }
 
 async function clangd({main,files,config,language,position,signal}){
-  const exe=await executable();
+  signal?.throwIfAborted();
+  let exe;
+  try{exe=await executable()}catch{
+    return {available:false,error:'Не удалось распаковать встроенный clangd. Проверь место на диске и целостность Buffer512.'};
+  }
   if(!exe)return {available:false,error:unavailable};
   signal?.throwIfAborted();
   const temp=await fs.mkdtemp(join(await fs.realpath('/tmp'),'b512-clangd-'));

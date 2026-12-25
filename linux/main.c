@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "auth.h"
 #include "bundle.h"
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -178,6 +179,16 @@ int main(int argc, char **argv) {
     // Launch a known runtime and script without inheriting Node startup switches or tokens.
     char *env[] = { "PATH=/usr/bin:/bin", "LANG=C.UTF-8", NULL };
     g_subprocess_launcher_set_environ(launcher, env);
+    // Keep the original file pinned even if an update replaces its pathname.
+    // The Node guest reads each compressed tool only when it is first needed.
+    int exe_fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+    if (exe_fd < 0) {
+        g_printerr("Не удалось открыть встроенные инструменты LLVM.\n");
+        bundle_cleanup();
+        return 1;
+    }
+    g_subprocess_launcher_take_fd(launcher, exe_fd, 3);
+    g_subprocess_launcher_setenv(launcher, "B512_LLVM_FD", "3", TRUE);
     g_subprocess_launcher_setenv(launcher, "HOME", g_get_home_dir(), TRUE);
     // Let Git contact the desktop SSH agent without inheriting shell startup
     // options or secret-bearing environment variables.

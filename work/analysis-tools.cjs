@@ -24,7 +24,7 @@ const specs=[
   ['get_call_graph','Граф прямых вызовов по имени. По умолчанию направление callees, для обратного обхода укажи callers. path ограничивает первый уровень.',
     {symbol,path,direction:{type:'string',enum:['callers','callees']},...graph},['symbol']],
   ['get_include_tree','Дерево #include в пределах проекта с указанием неразрешённых заголовков и циклов.',{path,...graph},['path']],
-  ['get_diagnostics','Диагностика системного clangd для файла в изолированном контексте. Без запуска сборки и чтения команд компиляции проекта.',
+  ['get_diagnostics','Диагностика clangd для файла в изолированном контексте. Без запуска сборки и чтения команд компиляции проекта.',
     {path,config,language:lang,...page},['path']]
 ];
 const analysisTools=specs.map(([name,description,properties,required=[]])=>({

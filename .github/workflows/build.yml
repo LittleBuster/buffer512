@@ -88,15 +88,16 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get -qq update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libjson-c-dev xvfb xauth clangd clang-format
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libjson-c-dev xvfb xauth python3 curl binutils
       - name: Unit and protocol tests
         if: runner.os != 'Windows'
         run: scripts/test.sh
-      - name: Compile GTK and run tests in a private virtual display
+      - name: Bundle verified LLVM tools and test GTK in a private display
         if: runner.os == 'Linux'
-        run: |
-          scripts/build-linux.sh --test
-          scripts/test-binary.sh
+        run: scripts/build-linux.sh --test
+      - name: Verify embedded clangd and clang-format on Ubuntu 22.04
+        if: runner.os == 'Linux'
+        run: scripts/test-binary.sh
       - name: Build and verify signed Mac bundle
         if: runner.os == 'macOS'
         run: |
@@ -132,7 +133,7 @@ jobs:
         with:
           name: ubuntu
           path: outputs
-      - name: Test release executable
+      - name: Verify embedded clangd and clang-format on Ubuntu 24.04
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.value }}
         run: |
@@ -189,5 +190,5 @@ jobs:
           set -euo pipefail
           tag="v$RELEASE_VERSION"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Буфер 512 · $tag" --notes 'Вкладка MCP теперь открывается первой. Для работы с Git на Ubuntu включи «Git» при выдаче разрешения. Добавлены просмотр diff, проверка конфликтов, коммиты и rebase. Сессии MCP и временные снимки теперь без ограничения по времени. Ubuntu строит локальный индекс C/C++ и передаёт запрошенные фрагменты. Обнови оба приложения и настройки MCP в Codex. На Ubuntu выбери папку, нажми «Сессия MCP» и попроси Codex вызвать `start_edit_session`. Сверь код, выбери «Только правки», «Только индекс» или «Индекс и правки» и нажми «Разрешить». Чтобы отозвать доступ, нажми «Завершить сессию». Для macOS выбери ZIP arm64 или x86_64, на Windows распакуй ZIP целиком, на Ubuntu разреши выполнение файла. [Инструкция](https://github.com/LittleBuster/buffer512#readme).' \
+            --title "Буфер 512 · $tag" --notes 'В файл для Ubuntu встроены clangd и clang-format. Для диагностики C/C++, определения типов и форматирования устанавливать эти пакеты не нужно. Вкладка MCP теперь открывается первой. Для работы с Git на Ubuntu включи «Git» при выдаче разрешения. Добавлены просмотр diff, проверка конфликтов, коммиты и rebase. Сессии MCP и временные снимки теперь без ограничения по времени. Ubuntu строит локальный индекс C/C++ и передаёт запрошенные фрагменты. Обнови оба приложения и настройки MCP в Codex. На Ubuntu выбери папку, нажми «Сессия MCP» и попроси Codex вызвать `start_edit_session`. Сверь код, выбери «Только правки», «Только индекс» или «Индекс и правки» и нажми «Разрешить». Чтобы отозвать доступ, нажми «Завершить сессию». Для macOS выбери ZIP arm64 или x86_64, на Windows распакуй ZIP целиком, на Ubuntu разреши выполнение файла. [Инструкция](https://github.com/LittleBuster/buffer512#readme).' \
             Clip512-ubuntu-x86_64 Clip512-macOS-{arm64,x86_64}.zip Clip512-Windows-x86_64.zip SHA256SUMS.txt

@@ -22,7 +22,7 @@ const specs=[
     {edits:{type:'array',items:edit,minItems:1,maxItems:64},...preview},['edits']],
   ['rename_symbol','Лексически переименовать идентификатор C/C++ в paths или по проекту. Одноимённые сущности в разных областях видимости не различаются. Сначала проверь план, затем передай dry_run=false и expected_plan.',
     {old_name:identifier,new_name:identifier,paths,...byDefault},['old_name','new_name']],
-  ['format_code','Форматировать один файл C/C++ системным clang-format, без чтения конфигурации проекта. Стиль по умолчанию LLVM.',
+  ['format_code','Форматировать один файл C/C++ через clang-format, без чтения конфигурации проекта. Стиль по умолчанию LLVM.',
     {path:file,style:{type:'string',enum:styles},expected_sha256,...preview},['path']],
   ['restore_file','Восстановить последнюю копию файла из .buffer512-trash или конкретную version. При list=true только перечислить версии.',
     {path:file,version,list:{type:'boolean'},expected_sha256,...preview},['path']],
