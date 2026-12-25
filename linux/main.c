@@ -132,6 +132,32 @@ static void read_next(void) {
     g_data_input_stream_read_line_async(incoming, G_PRIORITY_DEFAULT, cancel_io, read_line, NULL);
 }
 
+static void child_stopped(GObject *source, GAsyncResult *result, gpointer data) {
+    g_subprocess_wait_finish(G_SUBPROCESS(source), result, NULL);
+    g_main_loop_quit(data);
+}
+
+static gboolean force_stop(gpointer data) {
+    g_subprocess_force_exit(G_SUBPROCESS(data));
+    return G_SOURCE_REMOVE;
+}
+
+/* Give Node a chance to stop a pending Git/SSH process group. Avoid dispatching
+ * UI callbacks on the already destroyed window while waiting. */
+static void stop_runtime(void) {
+    g_autoptr(GMainContext) context = g_main_context_new();
+    g_autoptr(GMainLoop) loop = g_main_loop_new(context, FALSE);
+    g_autoptr(GSource) timeout = g_timeout_source_new(1500);
+    g_main_context_push_thread_default(context);
+    g_source_set_callback(timeout, force_stop, child, NULL);
+    g_source_attach(timeout, context);
+    g_subprocess_send_signal(child, SIGTERM);
+    g_subprocess_wait_async(child, NULL, child_stopped, loop);
+    g_main_loop_run(loop);
+    g_source_destroy(timeout);
+    g_main_context_pop_thread_default(context);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--version")) { puts(CLIP_VERSION); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--license")) { bundle_print_license(); return 0; }
@@ -153,6 +179,11 @@ int main(int argc, char **argv) {
     char *env[] = { "PATH=/usr/bin:/bin", "LANG=C.UTF-8", NULL };
     g_subprocess_launcher_set_environ(launcher, env);
     g_subprocess_launcher_setenv(launcher, "HOME", g_get_home_dir(), TRUE);
+    // Let Git contact the desktop SSH agent without inheriting shell startup
+    // options or secret-bearing environment variables.
+    const char *agent = g_getenv("SSH_AUTH_SOCK");
+    if (!test && agent && g_path_is_absolute(agent))
+        g_subprocess_launcher_setenv(launcher, "SSH_AUTH_SOCK", agent, TRUE);
     g_subprocess_launcher_set_cwd(launcher, g_get_home_dir());
     gboolean wayland = !test && g_str_has_prefix(G_OBJECT_TYPE_NAME(gdk_display_get_default()), "GdkWayland");
     child = g_subprocess_launcher_spawn(launcher, &error, bundle_node(), bundle_js(), "--gtk-native",
@@ -178,8 +209,7 @@ int main(int argc, char **argv) {
         quitting = TRUE;
         auth_cleanup();
         g_cancellable_cancel(cancel_io);
-        g_subprocess_force_exit(child);
-        g_subprocess_wait(child, NULL, NULL);
+        stop_runtime();
         g_object_unref(incoming);
         g_object_unref(cancel_io);
     }

@@ -1,6 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const fs=require('node:fs/promises');
 const {join,dirname}=require('node:path');
 const {tmpdir,homedir}=require('node:os');
@@ -308,6 +309,137 @@ test('swapping a parent for a link while re-opening a file cannot redirect a wri
 
 const trash='.buffer512-trash';
 const session=async root=>({recoverable:true,rootId:await projectIdentity(root)});
+const digest=text=>createHash('sha256').update(text).digest('hex');
+
+test('copy_file creates an independent private file, preserves exact bytes and never overwrites',async t=>{
+  const text='// Пример\r\nint x;\r\n';
+  const {root,at,temp,read}=await fixture(t,{'a/main.c':text,'b/existing.c':'other'});
+  const opts=await session(root);
+  const copy=(new_path,path='a/main.c')=>prepareChange(root,'copy_file',{path,new_path},opts);
+  await assert.rejects(prepareChange(root,'copy_file',{path:'a/main.c',new_path:'b/copy.c'}));
+  await fs.symlink(temp,at('escape'));
+  await fs.symlink(at('a/main.c'),at('link.c'));
+  for(const name of ['a/main.c','b/existing.c','link.c','../x.c','escape/x.c','.git/x.c','x.bin','new/x.c'])
+    await assert.rejects(copy(name));
+  await assert.rejects(copy('b/other.c','link.c'));
+  const change=await copy('b/copy.c');
+  await missing(at('b/copy.c'));
+  await change.apply();
+  assert.equal(await read('a/main.c'),text);
+  assert.equal(await read('b/copy.c'),text);
+  const stat=await fs.stat(at('b/copy.c'));
+  assert.notEqual(stat.ino,(await fs.stat(at('a/main.c'))).ino);
+  assert.equal(stat.nlink,1);
+  assert.equal(stat.mode&0o777,0o600);
+  const stale=await copy('stale.c');
+  await fs.writeFile(at('a/main.c'),'different');
+  await assert.rejects(stale.apply());
+  await missing(at('stale.c'));
+  const race=await copy('race.c');
+  const link=fs.link;
+  t.mock.method(fs,'link',async(from,to)=>{
+    await fs.writeFile(at('race.c'),'concurrent');
+    return link(from,to);
+  });
+  await assert.rejects(race.apply());
+  assert.equal(await read('race.c'),'concurrent');
+  assert.equal(await read('b/copy.c'),text);
+  assert.equal(await read('b/existing.c'),'other');
+  await missing(at(trash));
+  await missing(join(temp,'x.c'));
+});
+
+test('append_file adds literal text without a separator, retains permissions and saves the original',async t=>{
+  const before='// Пример\r\nint a',content=';\n// $1 $&\n';
+  const {root,at,read}=await fixture(t,{'a.c':before,'full.c':'a'.repeat(96*1024)});
+  const opts=await session(root);
+  const append=(content,path='a.c')=>prepareChange(root,'append_file',{path,content},opts);
+  await assert.rejects(prepareChange(root,'append_file',{path:'a.c',content}));
+  for(const bad of ['',undefined,'\0','-----BEGIN OPENSSH PRIVATE KEY-----'])await assert.rejects(append(bad));
+  await assert.rejects(append('x','missing.c'));
+  await assert.rejects(append('x','full.c'),/96 КиБ/);
+  await fs.chmod(at('a.c'),0o751);
+  const change=await append(content);
+  assert.equal(await read('a.c'),before);
+  await missing(at(trash));
+  await change.apply();
+  assert.equal(await read('a.c'),before+content);
+  assert.equal((await fs.stat(at('a.c'))).mode&0o777,0o751);
+  const [stamp]=await fs.readdir(at(trash));
+  assert.equal(await read(join(trash,stamp,'a.c')),before);
+  await assert.rejects(change.apply(),/уже использован/);
+});
+
+test('edit_lines uses physical lines, LF-normalized hashes, exact backups and original line endings',async t=>{
+  const {root,at,read}=await fixture(t);
+  const opts=await session(root);
+  const cases=[
+    ['a\nb\nc\nd\n',2,3,'тест\n$1','a\nтест\n$1\nd\n'],
+    ['a\nb\nc',2,2,'x\n','a\nx\nc'],
+    ['a\nb\nc',2,2,'','a\nc'],
+    ['a\nb\n',1,2,'',''],
+    ['a\nb',1,2,'new','new'],
+    ['a\nb\n',1,2,'new','new\n'],
+    ['a\n',1,0,'// top','// top\na\n'],
+    ['a\nb',2,1,'x','a\nx\nb'],
+    ['a\nb',3,2,'x','a\nb\nx'],
+    ['a\nb\n',3,2,'x','a\nb\nx\n'],
+    ['',1,0,'first','first'],
+    ['a\n\nc\n',2,2,'x','a\nx\nc\n'],
+    ['a\r\nб\r\nc\r\n',2,2,'one\ntwo','a\r\none\r\ntwo\r\nc\r\n'],
+    ['a\nb\r\nc\n',2,2,'x','a\nx\r\nc\n']
+  ];
+  for(const [i,[before,start_line,end_line,new_text,after]] of cases.entries()){
+    const path=i+'.c';
+    await fs.writeFile(at(path),before);
+    const args={path,start_line,end_line,new_text,expected_sha256:digest(before.replaceAll('\r\n','\n'))};
+    const change=await prepareChange(root,'edit_lines',args,opts);
+    assert.equal(await read(path),before);
+    await change.apply();
+    assert.equal(await read(path),after,'case '+i);
+  }
+  const versions=await fs.readdir(at(trash),{recursive:true});
+  for(const [i,[before]] of cases.entries()){
+    const version=versions.find(file=>file.endsWith('/'+i+'.c'));
+    assert.equal(await read(join(trash,version)),before);
+  }
+});
+
+test('edit_lines rejects stale hashes, unsafe content, invalid ranges, no-ops and concurrent changes',async t=>{
+  const before='a\r\nb\r\n';
+  const {root,at,read}=await fixture(t,{'a.c':before,'big.c':'x\n'+'a'.repeat(96*1024-2)});
+  const opts=await session(root);
+  const args={path:'a.c',start_line:1,end_line:1,new_text:'x',expected_sha256:digest('a\nb\n')};
+  const edit=overrides=>prepareChange(root,'edit_lines',{...args,...overrides},opts);
+  await assert.rejects(prepareChange(root,'edit_lines',args));
+  for(const expected_sha256 of [undefined,null,123,'',digest(before),digest('new')])
+    await assert.rejects(edit({expected_sha256}),/SHA-256/);
+  for(const [start_line,end_line] of [[0,0],[2,0],[1,-1],[3,3],[4,3],[1,1.5],['1',1],[1,undefined]])
+    await assert.rejects(edit({start_line,end_line}),/диапазон/);
+  for(const new_text of ['a','\0','\u202e','-----BEGIN PRIVATE KEY-----'])await assert.rejects(edit({new_text}));
+  await assert.rejects(edit({end_line:0,new_text:''}));
+  await assert.rejects(edit({path:'big.c',expected_sha256:digest(await read('big.c')),new_text:'xx'}),/96 КиБ/);
+  const change=await edit({});
+  await fs.writeFile(at('a.c'),'a\nb\n');
+  await assert.rejects(change.apply());
+  assert.equal(await read('a.c'),'a\nb\n');
+  await missing(at(trash));
+});
+
+test('append_file and edit_lines abort before writing if a backup cannot be created',async t=>{
+  const {root,at,temp,read}=await fixture(t,{'main.c':'old\n'});
+  const opts=await session(root);
+  await fs.symlink(temp,at(trash));
+  for(const [name,args] of [
+    ['append_file',{content:'extra\n'}],
+    ['edit_lines',{start_line:1,end_line:1,new_text:'x',expected_sha256:digest('old\n')}]
+  ]){
+    const change=await prepareChange(root,name,{path:'main.c',...args},opts);
+    await assert.rejects(change.apply());
+    assert.equal(await read('main.c'),'old\n');
+    assert.deepEqual(await fs.readdir(temp),['project']);
+  }
+});
 
 test('recoverable edits and deletions save independent, exact, private versions only in the selected tree',async t=>{
   const original='old\r\nПример\r\n';

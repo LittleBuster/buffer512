@@ -31,3 +31,23 @@ test('MCP log displays newest start first, breaks ties by insertion and follows 
   render([]);
   assert.ok(map.mcpTable.hidden);
 });
+
+test('MCP is the initial tab and the config separates read permissions from Git writes',()=>{
+  const {indexTools}=require('./index-tools.cjs');
+  const {gitTools,gitReadOnly}=require('./git-tools.cjs');
+  const {changeTools,sessionChanges,tools}=require('./mcp-tools.cjs');
+  assert.match(html,/<nav[^>]*>\s*<button id="mcpTab" aria-pressed="true"/);
+  assert.match(html,/<section id="mcpPanel" aria-labelledby="mcpTab">/);
+  assert.ok(html.includes("switchTo('mcp');"));
+  const body=html.slice(html.indexOf('function showMcpConfig('),html.indexOf('async function loadMcp('));
+  const map={},lookup=id=>map[id]??={checked:false};
+  const configure=new Function('$',body+'\nreturn showMcpConfig;')(lookup);
+  configure('/app');
+  assert.doesNotMatch(lookup('mcpConfig').textContent,/approval_mode = "approve"/);
+  for(const id of ['mcpSnapshotOnly','mcpAutoEdit','mcpAutoIndex','mcpAutoGit'])lookup(id).checked=true;
+  configure('/app');
+  const approved=[...lookup('mcpConfig').textContent.matchAll(/\.tools\.(\w+)\]/g)].map(m=>m[1]).sort();
+  const expected=[...indexTools,...changeTools,...sessionChanges,...tools,...gitTools.filter(t=>gitReadOnly(t.name))].map(t=>t.name).sort();
+  assert.deepEqual(approved,expected);
+  assert.ok(!approved.includes('git_push')&&!approved.includes('git_commit')&&!approved.includes('git_rebase'));
+});

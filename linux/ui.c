@@ -27,7 +27,7 @@ static struct {
     GtkWidget *panel, *directory, *choose, *status, *progress, *request, *preview;
     GtkWidget *listen, *inspect, *approve, *decline, *close, *listen_change, *apply_change;
     GtkWidget *heading, *notice, *folder, *summary, *prepare, *share, *probe, *actions;
-    GtkWidget *options, *remember, *forget, *start_edits, *enable_edits;
+    GtkWidget *options, *remember, *forget, *start_edits, *enable_edits, *mode, *git;
     GtkWidget *journal, *clear, *table, *empty;
     GtkListStore *rows;
     struct json_object *events;
@@ -116,6 +116,11 @@ static GtkWidget *button(GtkWidget *parent, const char *id, const char *text, co
     return add(parent, w, FALSE);
 }
 
+static void header_actions(gboolean enabled) {
+    gtk_widget_set_sensitive(ui.help, enabled);
+    gtk_widget_set_sensitive(ui.updates, enabled);
+}
+
 static void controls(void) {
     gboolean waiting = ui.command != 0, lock = ui.busy || waiting || mcp.panel || ui.mcp_cancel;
     gboolean enabled = ui.ready && !lock;
@@ -129,8 +134,8 @@ static void controls(void) {
     gtk_widget_set_sensitive(ui.cancel, !waiting);
     gtk_widget_set_sensitive(ui.tabs[0], !lock || mcp.panel);
     gtk_widget_set_sensitive(ui.tabs[1], !lock || mcp.panel);
-    gtk_widget_set_sensitive(ui.help, !lock);
-    gtk_widget_set_sensitive(ui.updates, !lock);
+    if (mcp.panel) gtk_widget_set_sensitive(mcp.panel, ui.ready);
+    header_actions(!lock || (mcp.panel && ui.ready && !mcp.seq && !mcp.polling && !mcp.review_ticks));
     gtk_widget_set_sensitive(ui.mcp, enabled || mcp.panel);
     gtk_widget_set_visible(ui.statusbar, !mcp.panel);
     gtk_widget_set_visible(ui.footer, !mcp.panel);
@@ -218,8 +223,9 @@ static void mcp_click(GtkWidget *widget, const char *action);
 
 static void clicked(GtkButton *button_widget, gpointer data) {
     const char *id = data;
-    if (g_str_equal(id, "mcp")) open_mcp();
-    else if (g_str_has_prefix(id, "mcp")) mcp_click(GTK_WIDGET(button_widget), id);
+    if (g_str_equal(id, "mcp")) {
+        if (gtk_widget_is_sensitive(ui.mcp)) open_mcp();
+    } else if (g_str_has_prefix(id, "mcp")) mcp_click(GTK_WIDGET(button_widget), id);
     else if (g_str_equal(id, "editorTab") || g_str_equal(id, "testTab")) {
         ui.testing = g_str_equal(id, "testTab");
         gtk_stack_set_visible_child_name(GTK_STACK(ui.stack), ui.testing ? "test" : "code");
@@ -263,7 +269,8 @@ static void clicked(GtkButton *button_widget, gpointer data) {
 
 static gboolean poll(gpointer unused) {
     (void)unused;
-    if (mcp.panel) {
+    /* Even when MCP is the initial tab, load the transfer profile once. */
+    if (mcp.panel && ui.seen_state) {
         /* During review check only for expiry. No clipboard access is requested. */
         if (!mcp.seq && (mcp.polling || (mcp.review_ticks && ++mcp.review_ticks >= 7)))
             mcp.seq = bridge_send("mcpState", NULL);
@@ -606,6 +613,53 @@ static void journal_update(Json *events) {
     mcp.events = sorted;
 }
 
+/* Mode selection stays local until the user presses the consent button. */
+typedef struct {
+    const char *id, *title, *action, *git_action, *notice;
+} SessionMode;
+
+static const SessionMode session_modes[] = {
+    {"edits", "Только правки", "mcpEnableEdits", "mcpEnableEditsGit",
+     "Codex сможет создавать, менять, переносить и удалять файлы без новых подтверждений. "
+     "Копии файлов перед изменением и удалением сохранятся в .buffer512-trash. "
+     "Сессия без ограничения по времени."},
+    {"index", "Только индекс", "mcpEnableIndex", "mcpEnableIndexGit",
+     "Ubuntu локально проиндексирует код C/C++. По запросу Codex фрагменты кода и сведения о проекте "
+     "передаются через буфер без новых подтверждений. Изменять файлы нельзя. "
+     "Сессия без ограничения по времени."},
+    {"both", "Индекс и правки", "mcpEnableBoth", "mcpEnableBothGit",
+     "Ubuntu локально проиндексирует код C/C++. Без новых подтверждений Codex сможет запрашивать "
+     "фрагменты кода и сведения о проекте через буфер, создавать, менять и удалять файлы. "
+     "Копии файлов в .buffer512-trash. Сессия без ограничения по времени."}
+};
+
+static const SessionMode *selected_mode(void) {
+    int index = gtk_combo_box_get_active(GTK_COMBO_BOX(mcp.mode));
+    return index >= 0 && (guint)index < G_N_ELEMENTS(session_modes) ? &session_modes[index] : NULL;
+}
+
+static const char *permission_action(void) {
+    const SessionMode *mode = selected_mode();
+    if (!mode) return NULL;
+    return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.git)) ? mode->git_action : mode->action;
+}
+
+static void mode_changed(GtkWidget *widget, gpointer unused) {
+    (void)unused;
+    if ((widget != mcp.mode && widget != mcp.git) || !gtk_widget_get_visible(mcp.mode)) return;
+    const SessionMode *mode = selected_mode();
+    if (!mode) return;
+    if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.git))) {
+        set(mcp.notice, mode->notice);
+        return;
+    }
+    const char *git = g_str_equal(mode->id, "index")
+        ? "Git · только статус, ветки, история и diff."
+        : "Git · статус, ветки, история, diff, коммиты и обмен с origin по SSH, включая push.";
+    g_autofree char *details = g_strconcat(mode->notice, "\n", git, NULL);
+    set(mcp.notice, details);
+}
+
 static void show_mcp(Json *state) {
     journal_update(get(state, "log"));
     const char *phase = state ? str(state, "phase") : "idle";
@@ -617,6 +671,7 @@ static void show_mcp(Json *state) {
     gboolean inviting = g_str_equal(phase, "inviting"), displaying = preview || review || change;
     gboolean error = g_str_equal(phase, "error"), done = g_str_equal(phase, "done");
     gboolean ready = g_str_equal(phase, "idle") || error || done;
+    header_actions(ready && ui.ready);
     gboolean retain = review && json_object_get_boolean(get(state, "saved"));
     gboolean still_reviewing = mcp.review_ticks &&
         ((request && gtk_widget_get_visible(mcp.inspect)) ||
@@ -628,7 +683,8 @@ static void show_mcp(Json *state) {
     if (still_reviewing) return; /* Keep keyboard focus, selection and scroll position. */
     mcp.saved_review = retain;
     gboolean save_failed = FALSE;
-    if (done && mcp.saving && mcp.root && json_object_get_boolean(get(state, "saved"))) {
+    if (mcp.saving && mcp.root && (editing || (done && json_object_get_boolean(get(state, "saved"))))) {
+        mcp.saving = FALSE;
         save_failed = !store_folder(mcp.root);
         if (!save_failed) {
             g_free(mcp.saved_root);
@@ -638,26 +694,39 @@ static void show_mcp(Json *state) {
     if (ready) mcp.saving = FALSE;
     mcp.polling = probing || inviting || pairing || editing || g_str_equal(phase, "waiting") ||
                   g_str_equal(phase, "loading") || g_str_equal(phase, "sending");
-    set(mcp.heading, editing ? "●  Сессия правок активна" : pairing ? "Подключение к Mac" :
-        confirm_edits ? "Разрешить правки в этой папке?" :
+    set(mcp.heading, editing ? "●  Сессия MCP активна" : pairing ? "Подключение к Mac" :
+        confirm_edits ? "Выбери доступ к папке и сверь код" :
         change ? "Проверь правку на Ubuntu" : review ? "Проверь снимок проекта" :
         probing ? "Проверка связи с Mac" : "Исходники проекта");
     style(mcp.heading, "live", editing);
+    g_autofree char *live_notice = NULL;
     const char *notice = "Во время обмена ничего не копируй на обоих компьютерах.";
     if (ready)
-        notice = "«Сессия проекта» отправит снимок на Mac после проверки. Можно принять одну правку "
-                 "или разрешить правки на 30 минут. Обмен заменит содержимое буфера.";
+        notice = "«Сессия MCP» откроет доступ к индексу C/C++ или правкам. "
+                 "«Сессия проекта» отправит снимок после проверки. Обмен заменит содержимое буфера.";
     else if (pairing)
-        notice = "Доступ к записи откроется только после сверки кода и твоего разрешения. "
+        notice = "Доступ откроется только после сверки кода и твоего разрешения. "
                  "Пока идёт обмен, ничего не копируй.";
-    else if (confirm_edits)
-        notice = "До 30 минут Codex сможет создавать, заменять, переносить и удалять файлы "
-                 "в выбранной папке БЕЗ подтверждения каждой правки. Удалённые файлы и старые "
-                 "версии сохранятся в .buffer512-trash.";
-    else if (editing)
-        notice = "Codex может менять файлы в этой папке без дополнительных подтверждений. "
-                 "Переход на другую вкладку завершит сессию.";
-    else if (change)
+    else if (confirm_edits) {
+        /* Never inherit a broader permission from a previous invitation. */
+        gtk_combo_box_set_active(GTK_COMBO_BOX(mcp.mode), 0);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mcp.git), FALSE);
+        notice = session_modes[0].notice;
+    } else if (editing) {
+        const char *mode = str(state, "mode");
+        const char *title = "Доступ";
+        for (guint i = 0; i < G_N_ELEMENTS(session_modes); i++) {
+            if (g_str_equal(mode, session_modes[i].id)) {
+                title = session_modes[i].title;
+                break;
+            }
+        }
+        const char *git = !json_object_get_boolean(get(state, "git")) ? "" :
+            g_str_equal(mode, "index") ? " + Git (чтение)" : " + Git (включая push)";
+        live_notice = g_strdup_printf("%s%s · без ограничения по времени. "
+            "Сессия завершится, если сменить вкладку или закрыть приложение.", title, git);
+        notice = live_notice;
+    } else if (change)
         notice = "Проверь путь и содержимое. Кнопка «Применить» запишет правку на диск Ubuntu. "
                  "На Mac уйдёт только статус операции.";
     else if (retain)
@@ -665,7 +734,7 @@ static void show_mcp(Json *state) {
                  "MCP хранит его зашифрованным до удаления через close_project. "
                  "Поиск на Mac без автосинхронизации. Ubuntu запомнит только путь. Проверь код и пути на секреты.";
     else if (review)
-        notice = "После подтверждения весь показанный снимок попадёт в память MCP на Mac на 30 минут. "
+        notice = "Снимок останется в памяти на Mac до закрытия проекта или завершения процесса MCP. "
                  "Поиск работает на Mac без автосинхронизации. Проверь пути и текст на наличие секретов.";
     else if (probing)
         notice = "Проверка использует буфер обмена без передачи кода и имён файлов.";
@@ -675,7 +744,7 @@ static void show_mcp(Json *state) {
     style(mcp.notice, "muted", !review && !change && !confirm_edits && !editing);
     const char *status = state && !g_str_equal(phase, "idle") ? str(state, "message") :
         mcp.root ? "Выбери сессию, разовый запрос или правку." : "Выбери папку проекта.";
-    set(mcp.status, save_failed ? "Снимок получен на Mac. Не удалось запомнить путь на Ubuntu." : status);
+    set(mcp.status, save_failed ? "Не удалось запомнить путь на Ubuntu." : status);
     style(mcp.status, "good", done && !save_failed);
     style(mcp.status, "bad", error || save_failed);
     /* During confirmation the scrollable code pane includes the unabridged path. */
@@ -704,6 +773,8 @@ static void show_mcp(Json *state) {
     gtk_widget_set_visible(mcp.apply_change, change);
     gtk_widget_set_sensitive(mcp.apply_change, change && mcp.root &&
         *str(state, "request") && *str(state, "preview"));
+    gtk_widget_set_visible(mcp.mode, confirm_edits);
+    gtk_widget_set_visible(mcp.git, confirm_edits);
     gtk_widget_set_visible(mcp.enable_edits, confirm_edits);
     gtk_widget_set_sensitive(mcp.enable_edits, confirm_edits && mcp.root &&
         *str(state, "request") && *str(state, "message"));
@@ -713,7 +784,7 @@ static void show_mcp(Json *state) {
     gtk_widget_set_sensitive(mcp.share, review && mcp.root && *str(state, "preview"));
     gtk_widget_set_visible(mcp.close, !ready);
     gtk_widget_set_sensitive(mcp.close, !ready);
-    const char *cancel = editing ? "Завершить правки" : "Отменить";
+    const char *cancel = editing ? "Завершить сессию" : "Отменить";
     if (g_strcmp0(gtk_button_get_label(GTK_BUTTON(mcp.close)), cancel))
         gtk_button_set_label(GTK_BUTTON(mcp.close), cancel);
     style(mcp.close, "flat", !editing);
@@ -783,13 +854,19 @@ static void mcp_click(GtkWidget *widget, const char *action) {
         return;
     }
     if (!mcp.root && widget != mcp.probe && widget != mcp.clear && widget != mcp.close) return;
+    if (widget == mcp.enable_edits) {
+        action = permission_action();
+        if (!action) return;
+    }
     mcp.review_ticks = 0;
     if (widget == mcp.prepare && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.remember)))
         action = "mcpPrepareSaved";
-    mcp.saving = widget == mcp.share && mcp.saved_review;
+    mcp.saving = (widget == mcp.share && mcp.saved_review) ||
+        (widget == mcp.enable_edits && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.remember)));
     gboolean uses_root = widget == mcp.listen || widget == mcp.prepare ||
         widget == mcp.listen_change || widget == mcp.start_edits;
     mcp.seq = bridge_send(action, uses_root ? mcp.root : NULL);
+    header_actions(FALSE);
     gtk_widget_set_sensitive(mcp.choose, FALSE);
     gtk_widget_set_sensitive(mcp.start_edits, FALSE);
     gtk_widget_set_sensitive(mcp.options, FALSE);
@@ -813,7 +890,7 @@ static void mcp_closed(GtkWidget *widget, gpointer unused) {
 }
 
 static void open_mcp(void) {
-    if (mcp.panel || !gtk_widget_is_sensitive(ui.mcp)) return;
+    if (mcp.panel) return;
     ui.polling = 0;
     GtkWidget *body = mcp.panel = box(GTK_ORIENTATION_VERTICAL, 7, 12);
     gtk_stack_add_named(GTK_STACK(ui.stack), body, "mcp");
@@ -832,14 +909,15 @@ static void open_mcp(void) {
     gtk_label_set_ellipsize(GTK_LABEL(mcp.directory), PANGO_ELLIPSIZE_MIDDLE);
     gtk_label_set_max_width_chars(GTK_LABEL(mcp.directory), 36);
     mcp.choose = button(mcp.folder, "mcpChoose", "Выбрать папку", NULL);
-    mcp.start_edits = button(mcp.folder, "mcpStartEdits", "Сессия правок", NULL);
-    gtk_widget_set_tooltip_text(mcp.start_edits, "Сверь код с Mac, чтобы на 30 минут разрешить Codex "
-        "менять и удалять файлы выбранной папки без подтверждения каждой правки. "
-        "Смена вкладки завершит сессию.");
+    mcp.start_edits = button(mcp.folder, "mcpStartEdits", "Сессия MCP", NULL);
+    gtk_widget_set_tooltip_text(mcp.start_edits, "Сверь код с Mac и разреши доступ к индексу C/C++, "
+        "правкам или обоим режимам без ограничения по времени. "
+        "Сессия завершится, если сменить вкладку или закрыть приложение.");
     mcp.options = add(body, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
     mcp.remember = add(mcp.options, gtk_check_button_new_with_label("Запомнить проект"), FALSE);
-    gtk_widget_set_tooltip_text(mcp.remember, "Для сессии Ubuntu запомнит только путь. "
-        "MCP сохранит одобренный снимок на Mac в зашифрованном виде до удаления через close_project.");
+    gtk_widget_set_tooltip_text(mcp.remember, "После разрешения Ubuntu запомнит путь к папке. "
+        "Права после перезапуска не сохраняются. При передаче снимка Mac сохранит его "
+        "в зашифрованном виде до удаления через close_project.");
     add(mcp.options, label("", NULL, FALSE), TRUE);
     mcp.forget = button(mcp.options, "mcpForget", "Забыть папку", "flat");
     gtk_widget_set_tooltip_text(mcp.forget, "Удалить путь на Ubuntu. Снимок на Mac останется доступен.");
@@ -857,7 +935,18 @@ static void open_mcp(void) {
     gtk_widget_set_can_default(mcp.apply_change, FALSE);
     gtk_widget_set_receives_default(mcp.apply_change, FALSE);
     add(mcp.actions, label("", NULL, FALSE), TRUE);
-    mcp.enable_edits = button(mcp.actions, "mcpEnableEdits", "Разрешить на 30 минут", NULL);
+    mcp.mode = add(mcp.actions, gtk_combo_box_text_new(), FALSE);
+    gtk_widget_set_name(mcp.mode, "mcpSessionMode");
+    gtk_widget_set_tooltip_text(mcp.mode, "Выбери доступ для этой сессии MCP");
+    for (guint i = 0; i < G_N_ELEMENTS(session_modes); i++)
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(mcp.mode), session_modes[i].id, session_modes[i].title);
+    mcp.git = add(mcp.actions, gtk_check_button_new_with_label("Git"), FALSE);
+    gtk_widget_set_name(mcp.git, "mcpGit");
+    gtk_widget_set_tooltip_text(mcp.git, "«Только индекс» разрешает просмотр статуса, веток, истории и diff. "
+        "При доступе к правкам также разрешены коммиты и обмен с origin по SSH, включая push.");
+    g_signal_connect(mcp.mode, "changed", G_CALLBACK(mode_changed), NULL);
+    g_signal_connect(mcp.git, "toggled", G_CALLBACK(mode_changed), NULL);
+    mcp.enable_edits = button(mcp.actions, "mcpEnableEdits", "Разрешить", NULL);
     gtk_widget_set_can_default(mcp.enable_edits, FALSE);
     gtk_widget_set_receives_default(mcp.enable_edits, FALSE);
     mcp.decline = button(mcp.actions, "mcpDecline", "Отклонить", NULL);
@@ -993,11 +1082,11 @@ void ui_init(void) {
     }
     add(header, label("Буфер", "brand", FALSE), FALSE);
     style(add(header, label("512", "brand", FALSE), FALSE), "good", TRUE);
-    ui.tabs[0] = button(header, "editorTab", "Код", "selected");
-    gtk_widget_set_margin_start(ui.tabs[0], 10);
-    ui.tabs[1] = button(header, "testTab", "Тест буфера", NULL);
     ui.mcp = button(header, "mcp", "MCP", NULL);
-    gtk_widget_set_tooltip_text(ui.mcp, "Снимок проекта, разовый запрос, правки и проверка связи с Mac");
+    gtk_widget_set_margin_start(ui.mcp, 10);
+    gtk_widget_set_tooltip_text(ui.mcp, "Индекс C/C++, правки, снимок проекта и проверка связи с Mac");
+    ui.tabs[0] = button(header, "editorTab", "Код", NULL);
+    ui.tabs[1] = button(header, "testTab", "Тест буфера", NULL);
     add(header, label("", NULL, FALSE), TRUE);
     ui.updates = button(header, "updates", "Обновления", "flat");
     ui.help = button(header, "help", "Как передать", "flat");
@@ -1026,10 +1115,10 @@ void ui_init(void) {
     gtk_widget_set_size_request(ui.cancel, 150, 42);
 
     gtk_widget_show_all(root);
-    gtk_stack_set_visible_child_name(GTK_STACK(ui.stack), "code");
     changed(ui.buffer, NULL);
+    open_mcp();
     gtk_widget_show(ui.window);
-    gtk_widget_grab_focus(ui.edit);
+    gtk_widget_grab_focus(ui.mcp);
     poll(NULL);
     ui.poll_timer = g_timeout_add(350, poll, NULL);
 }

@@ -17,6 +17,7 @@ const statuses={
 };
 const uncertain='Подтверждение не получено. Проверь состояние файла на Ubuntu перед повтором.';
 async function sendChange(board,{store,timing={}},name,args,abort,report,event){
+  if(!isChange(name))throw Error('Операция недоступна в разовом режиме.');
   const summary=validateChange(name,args);
   event.rename(summary);
   const nonce=token();
@@ -84,6 +85,7 @@ function createChangeGuest(board,{store,timing={},prepareChange,activity}){
       if(typeof nonce!=='string'||!/^[-_A-Za-z0-9]{16}$/.test(nonce))throw Error('Неверный номер запроса.');
       ctx.nonce=nonce;
       ctx.connected=true;
+      if(!isChange(name))throw Error('Операция недоступна в разовом режиме.');
       const request=validateChange(name,args);
       ctx.event.finish();
       ctx.event=activity.begin('Просмотр · '+request);

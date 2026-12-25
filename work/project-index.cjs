@@ -1,0 +1,348 @@
+'use strict';
+// Local Linux index. SQLite stores names, signatures, positions and change
+// metadata. A function body is re-read through a pinned file on each request.
+const fs=require('node:fs/promises');
+const {join,basename}=require('node:path');
+const {homedir}=require('node:os');
+const {createHash}=require('node:crypto');
+const {setTimeout:pause}=require('node:timers/promises');
+const {openEntry,readSource,relativeParts,isSource}=require('./project.cjs');
+const {projectIdentity}=require('./project-change.cjs');
+const {parseSource}=require('./c-outline.cjs');
+const {validateIndex}=require('./index-tools.cjs');
+const digest=text=>createHash('sha256').update(text).digest('hex');
+const maxFile=1024*1024, maxReply=24000;
+const size=value=>Buffer.byteLength(JSON.stringify(value));
+const cFamily=/\.(?:c|h|cc|hh|cpp|hpp|cxx|hxx|inl|inc|ipp|s)$/i;
+const unavailable='Путь или индекс недоступен. Проверь выбранную папку.';
+function databaseName(root,id){
+  const prefix=Array.from(basename(root).replace(/[^\p{L}\p{N}_.-]+/gu,'_')).slice(0,44).join('');
+  return prefix+'-'+digest(JSON.stringify([root,id])).slice(0,20)+'.sqlite';
+}
+async function database(root,id,home){
+  const {DatabaseSync}=require('node:sqlite');
+  let dir=home;
+  for(const name of ['.cache','buffer512','indexes']){
+    dir=join(dir,name);
+    try{await fs.mkdir(dir,{mode:0o700})}catch(e){if(e.code!=='EEXIST')throw e}
+    const st=await fs.lstat(dir);
+    if(!st.isDirectory()||st.uid!==process.geteuid()||st.mode&(name==='.cache'?0o022:0o077))throw Error(unavailable);
+  }
+  const file=join(dir,databaseName(root,id));
+  try{const fd=await fs.open(file,'wx',0o600);await fd.close()}catch(e){if(e.code!=='EEXIST')throw e}
+  for(const suffix of ['','-journal','-wal','-shm']){
+    const st=await fs.lstat(file+suffix).catch(e=>{if(e.code!=='ENOENT')throw e});
+    if(st&&(!st.isFile()||st.nlink!==1||st.uid!==process.geteuid()||st.mode&0o077))throw Error(unavailable);
+  }
+  const db=new DatabaseSync(file,{allowExtension:false});
+  try{
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1000; PRAGMA temp_store=MEMORY;');
+    db.exec([
+      'CREATE TABLE IF NOT EXISTS meta(revision INTEGER NOT NULL)',
+      'INSERT INTO meta SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM meta)',
+      'CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY,path TEXT UNIQUE,stamp TEXT,bytes INTEGER,sha TEXT)',
+      'CREATE TABLE IF NOT EXISTS changes(revision INTEGER,path TEXT,kind TEXT)',
+      'CREATE INDEX IF NOT EXISTS change_order ON changes(revision,path)'
+    ].join(';'));
+    for(const [table,fields,key] of [
+      ['symbols','name TEXT,kind TEXT,line INTEGER,end INTEGER,signature TEXT','name'],
+      ['calls','caller TEXT,callee TEXT,line INTEGER','caller'],
+      ['deps','target TEXT,line INTEGER','target'],
+      ['uses','name TEXT,line INTEGER','name']
+    ]){
+      db.exec('CREATE TABLE IF NOT EXISTS '+table+'(file INTEGER REFERENCES files(id) ON DELETE CASCADE,'+fields+');'+
+        'CREATE INDEX IF NOT EXISTS '+table+'_file ON '+table+'(file);'+
+        'CREATE INDEX IF NOT EXISTS '+table+'_key ON '+table+'('+key+');');
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS called ON calls(callee)');
+    return db;
+  }catch(e){db.close();throw e}
+}
+
+async function withPath(root,path,fn){
+  const parts=relativeParts(path);
+  const stack=[];
+  try{
+    let node=await openEntry(null,root);
+    stack.push(node);
+    for(const part of parts){
+      if(!node.dir)throw Error(unavailable);
+      node=await openEntry(node,part);
+      stack.push(node);
+    }
+    return await fn(node);
+  }finally{for(const entry of stack.reverse())await entry.fd.close()}
+}
+async function currentFile(root,path){
+  return withPath(root,path,async node=>{
+    if(node.dir||node.stat.size>maxFile)throw Error(unavailable);
+    const text=await readSource(node);
+    return {text,bytes:node.stat.size,mtime:Math.trunc(node.stat.mtimeMs),sha256:digest(text)};
+  });
+}
+function stamp({stat:s}){
+  return [s.dev,s.ino,s.ctimeMs,s.mtimeMs,s.size].join('/');
+}
+function page(items,args,extra={}){
+  const offset=args.offset??0,limit=args.limit??30;
+  let bytes=size(extra),taken=[];
+  for(const item of items){
+    bytes+=size(item)+1;
+    if(bytes>maxReply||taken.length===limit)break;
+    taken.push(item);
+  }
+  const more=taken.length<items.length;
+  if(!taken.length&&more)return {error:'Слишком большая строка для передачи.'};
+  return {...extra,items:taken,...(more?{nextOffset:offset+taken.length}:{})};
+}
+function sourceRange(src,path,start,end,definition){
+  const lines=src.text.split('\n');
+  if(lines.at(-1)==='')lines.pop();
+  const result={path,sha256:src.sha256,start,lines:lines.length};
+  const last=Math.min(lines.length,end);
+  let stop=last;
+  while(stop>=start&&size(lines.slice(start-1,stop).join('\n'))>maxReply)stop--;
+  if(stop<start&&last>=start)return {...result,error:'Строка длиннее лимита ответа.'};
+  result.end=Math.max(start-1,stop);
+  result.text=lines.slice(start-1,stop).join('\n');
+  if(stop<Math.min(lines.length,definition?.end??lines.length)){
+    if(definition)result.nextOffset=stop-definition.line+1;
+    else result.nextLine=stop+1;
+  }
+  return result;
+}
+
+function createIndex(root,{rootId,signal,home=homedir()}){
+  let db,revision=0,reported=0,skipped=0,processed=0,building,failed=false,closed=false;
+  const check=()=>{signal?.throwIfAborted();if(closed)throw Error(unavailable)};
+  async function checkRoot(){
+    check();
+    if(await projectIdentity(root)!==rootId)throw Error(unavailable);
+    check();
+  }
+  async function scan(paths){
+    await checkRoot();
+    db??=await database(root,rootId,home);
+    check();
+    db.exec('BEGIN IMMEDIATE');
+    const before=db.prepare('SELECT revision FROM meta').get().revision;
+    const next=before+1;
+    let changed=!before;
+    if(!revision)reported=before;
+    processed=0;
+    if(!paths)skipped=0;
+    const missing=new Set();
+    if(!paths)for(const {path} of db.prepare('SELECT path FROM files').iterate())missing.add(path);
+    const find=db.prepare('SELECT id,stamp,sha FROM files WHERE path=?');
+    const drop=db.prepare('DELETE FROM files WHERE path=?');
+    const update=db.prepare('UPDATE files SET stamp=?,bytes=? WHERE path=?');
+    const insert=db.prepare('INSERT INTO files(path,stamp,bytes,sha) VALUES (?,?,?,?)');
+    const sym=db.prepare('INSERT INTO symbols VALUES (?,?,?,?,?,?)');
+    const call=db.prepare('INSERT INTO calls VALUES (?,?,?,?)');
+    const dep=db.prepare('INSERT INTO deps VALUES (?,?,?)');
+    const ref=db.prepare('INSERT INTO uses VALUES (?,?,?)');
+    const change=db.prepare('INSERT INTO changes VALUES (?,?,?)');
+    function record(path,kind){
+      changed=true;
+      if(before)change.run(next,path,kind);
+    }
+    async function add(node,path){
+      check();
+      if(node.stat.size>maxFile){skipped++;return}
+      processed++;
+      const file=find.get(path);
+      const mark=stamp(node);
+      if(file?.stamp===mark){missing.delete(path);return}
+      let data,outline;
+      try{
+        data=await readSource(node);
+        if(cFamily.test(path))outline=parseSource(data);
+      }catch{skipped++;return}
+      check();
+      const sha=digest(data);
+      missing.delete(path);
+      if(file?.sha===sha){update.run(mark,node.stat.size,path);return}
+      if(file)drop.run(path);
+      const id=insert.run(path,mark,node.stat.size,sha).lastInsertRowid;
+      if(outline){
+        for(const s of outline.symbols)sym.run(id,s.name,s.kind,s.line,s.end,s.signature);
+        for(const c of outline.calls)call.run(id,c.caller,c.callee,c.line);
+        for(const h of outline.includes)dep.run(id,h.path,h.line);
+        for(const r of outline.references)ref.run(id,r.name,r.line);
+      }
+      record(path,file?'modified':'added');
+    }
+    async function walk(dir,prefix,depth){
+      const entries=await fs.opendir(dir.anchor);
+      for await(const entry of entries){
+        check();
+        if(!entry.isDirectory()&&(!entry.isFile()||!isSource(entry.name)))continue;
+        const path=prefix+entry.name;
+        try{relativeParts(path)}catch{continue}
+        if(depth>=32){skipped++;continue}
+        const node=await openEntry(dir,entry.name).catch(()=>null);
+        if(!node){skipped++;continue}
+        try{
+          if(node.dir)await walk(node,path+'/',depth+1);
+          else await add(node,path);
+        }finally{await node.fd.close()}
+      }
+    }
+    try{
+      if(paths){
+        for(const path of paths){
+          missing.add(path);
+          let found=false;
+          try{
+            await withPath(root,path,async node=>{found=true;if(!node.dir)await add(node,path)});
+          }catch(e){if(found)throw e}
+        }
+      }else await withPath(root,'.',node=>walk(node,'',0));
+      for(const path of missing)if(drop.run(path).changes)record(path,'deleted');
+      await checkRoot();
+      if(changed){
+        db.prepare('UPDATE meta SET revision=?').run(next);
+        db.prepare('DELETE FROM changes WHERE revision<=?').run(next-100);
+      }
+      db.exec('COMMIT');
+      revision=changed?next:before;
+      if(!before)reported=revision;
+    }catch(e){db.exec('ROLLBACK');throw e}
+  }
+  function update(paths){
+    const previous=building;
+    const task=(async()=>{
+      if(previous)await previous;
+      try{await scan(!revision||failed?null:paths);failed=false}
+      catch{failed=true}
+    })().finally(()=>{if(task===building)building=undefined});
+    building=task;
+    return task;
+  }
+  update();
+
+  function results(table,columns,where,values,args,order='f.path,t.line'){
+    return db.prepare('SELECT f.path,'+columns+' FROM '+table+' t JOIN files f ON f.id=t.file WHERE '+where+
+      (args.path?' AND f.path=?':'')+' ORDER BY '+order+' LIMIT ? OFFSET ?')
+      .all(...values,...(args.path?[args.path]:[]),(args.limit??30)+1,args.offset??0);
+  }
+  async function search(args){
+    const base=args.path==='.'?'':args.path||'';
+    const rows=db.prepare('SELECT path FROM files WHERE ? IS NULL OR path=? OR substr(path,1,length(?)+1)=?||\'/\' ORDER BY path')
+      .all(base||null,base,base,base);
+    let offset=args.offset??0,items=[],remaining=32*1024*1024;
+    for(const {path} of rows){
+      check();
+      if(remaining<=0)return page(items,args,{partial:true,hint:'Уточни каталог поиска.'});
+      const src=await currentFile(root,path).catch(()=>null);
+      if(!src)continue;
+      remaining-=src.bytes;
+      const lines=src.text.split('\n');
+      for(const [i,line] of lines.entries()){
+        const col=line.indexOf(args.query);
+        if(col<0)continue;
+        if(offset>0){offset--;continue}
+        items.push({path,line:i+1,text:line.slice(Math.max(0,col-80),col+300)});
+        if(items.length>(args.limit??30))return page(items,args);
+      }
+    }
+    return page(items,args);
+  }
+  async function answer(name,args){
+    const offset=args.offset??0,limit=args.limit??30;
+    switch(name){
+    case 'project_summary':{
+      const totals=db.prepare('SELECT count(*) files,coalesce(sum(bytes),0) bytes FROM files').get();
+      const kinds=db.prepare('SELECT kind,count(*) count FROM symbols GROUP BY kind ORDER BY kind').all();
+      const directories=db.prepare("SELECT CASE WHEN instr(path,'/')=0 THEN '.' ELSE substr(path,1,instr(path,'/')-1) END folder,count(*) files FROM files GROUP BY folder ORDER BY files DESC,folder LIMIT 20").all();
+      return {project:basename(root),...totals,kinds,directories,skipped,analysis:'C/C++ lexical'};
+    }
+    case 'project_tree':{
+      const prefix=!args.path||args.path==='.'?'':args.path+'/';
+      const rows=db.prepare("WITH sub AS (SELECT substr(path,length(?)+1) rest FROM files WHERE substr(path,1,length(?))=?) SELECT CASE WHEN instr(rest,'/') THEN substr(rest,1,instr(rest,'/')) ELSE rest END name, count(*) files FROM sub GROUP BY name ORDER BY name LIMIT ? OFFSET ?")
+        .all(prefix,prefix,prefix,limit+1,offset);
+      return page(rows,args,{path:args.path||'.'});
+    }
+    case 'file_info':
+    case 'read_source':{
+      const src=await currentFile(root,args.path);
+      if(name==='file_info'){
+        const {text,...meta}=src;
+        return {path:args.path,...meta,lines:text.split('\n').length-Number(!text||text.endsWith('\n'))};
+      }
+      const start=args.start_line??1;
+      return sourceRange(src,args.path,start,args.end_line??start+99);
+    }
+    case 'search_code':return search(args);
+    case 'file_outline':
+    case 'find_definition':
+      return page(results('symbols','t.name,t.kind,t.signature,t.line,t.end',name==='file_outline'?'1':'t.name=?',
+        name==='file_outline'?[]:[args.symbol],args),args);
+    case 'get_dependencies':
+      return page(results('deps','t.target,t.line','1',[],args),args);
+    case 'get_callers':
+    case 'get_callees':
+      return page(results('calls','t.caller,t.callee,t.line',name==='get_callers'?'t.callee=?':'t.caller=?',[args.symbol],args),args);
+    case 'get_references':
+      return page(results('uses','t.line','t.name=?',[args.symbol],args),args);
+    case 'get_function':
+    case 'get_struct':{
+      const kind=name==='get_function'?"t.kind='function'":"t.kind IN ('struct','union','enum','typedef')";
+      const matches=results('symbols','t.kind,t.line,t.end,t.signature',
+        't.name=? AND '+kind+(args.line?' AND t.line=?':''),
+        args.line?[args.symbol,args.line]:[args.symbol],{path:args.path,limit:10});
+      if(!matches.length)return {items:[],hint:'Нет определения. Проверь имя или обнови индекс.'};
+      if(matches.length>1)return {matches:matches.slice(0,10),hint:'Уточни path и line или вызови find_definition.'};
+      const definition=matches[0];
+      const src=await currentFile(root,definition.path);
+      if(src.sha256!==db.prepare('SELECT sha FROM files WHERE path=?').get(definition.path)?.sha){
+        update([definition.path]);
+        return {building:true,hint:'Файл изменён. Повтори запрос.'};
+      }
+      const start=definition.line+offset;
+      if(start>definition.end)return {items:[]};
+      return {...definition,...sourceRange(src,definition.path,start,Math.min(definition.end,start+(args.limit??100)-1),definition)};
+    }
+    case 'get_changes':{
+      const since=args.since??reported;
+      const rows=db.prepare('SELECT revision,path,kind FROM changes WHERE revision>? ORDER BY revision,path LIMIT ? OFFSET ?')
+        .all(since,limit+1,offset);
+      const result=page(rows,args,{since,truncatedHistory:since<revision-100});
+      if(args.since===undefined&&result.nextOffset===undefined)reported=revision;
+      return result;
+    }
+    default:throw Error(unavailable);
+    }
+  }
+  let refreshPending=false;
+  async function query(name,args={}){
+    validateIndex(name,args);
+    await checkRoot();
+    const refresh=(name==='get_changes'&&!args.offset)||(name==='project_summary'&&args.refresh);
+    if(refresh&&!refreshPending){
+      if(!building)update();
+      refreshPending=true;
+    }
+    if(building){
+      const abort=new AbortController();
+      try{await Promise.race([building,pause(1000,null,{signal:abort.signal})])}finally{abort.abort()}
+      if(building)return {building:true,processed};
+    }
+    check();
+    refreshPending=false;
+    if(failed||!db)throw Error(unavailable);
+    const result=await answer(name,args);
+    await checkRoot();
+    return {revision,...result};
+  }
+  function invalidate(paths){
+    if(!closed)update(paths&&new Set(paths));
+  }
+  async function close(){
+    closed=true;
+    await building;
+    if(db){db.close();db=undefined}
+  }
+  return {query,invalidate,close};
+}
+module.exports={createIndex,databaseName};

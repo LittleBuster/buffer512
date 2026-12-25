@@ -86,7 +86,7 @@ function packageApp(dist) {
   // Explicit allowlist: don't ship test code, build dependencies or GTK/Swift helpers.
   for (const file of ['main.cjs','preload.cjs','services.cjs']) fs.copyFileSync(join(win,file),join(app,file));
   for (const file of ['ui.html','protocol.cjs','profile.cjs','calibrate.cjs','updates.cjs','project.cjs',
-    'mcp-activity.cjs','mcp-link.cjs','mcp-session.cjs','mcp-server.cjs','mcp-tools.cjs','mcp-change.cjs','mcp-edits.cjs']) {
+    'mcp-activity.cjs','mcp-link.cjs','mcp-session.cjs','mcp-server.cjs','mcp-tools.cjs','index-tools.cjs','git-tools.cjs','mcp-change.cjs','mcp-edits.cjs']) {
     fs.copyFileSync(join(root,'work',file),join(app,file));
   }
 }

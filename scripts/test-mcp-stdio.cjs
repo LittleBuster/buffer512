@@ -7,7 +7,7 @@ const {resolve,join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {createHash}=require('node:crypto');
 const {createInterface}=require('node:readline');
-const {spawn}=require('node:child_process');
+const {spawn,execFileSync}=require('node:child_process');
 const {setTimeout:pause}=require('node:timers/promises');
 const node=resolve(process.argv[2]||process.execPath);
 const script=resolve(process.argv[3]||join(__dirname,'..','outputs','clip512.cjs'));
@@ -113,9 +113,12 @@ async function main(){
     assert.equal(init.protocolVersion,'2025-11-25');
     mac('notifications/initialized');
     const {tools}=await mac('tools/list');
-    assert.deepEqual(tools.map(t=>t.name).sort(),['check_connection','close_project','create_directory','create_file',
-      'delete_file','edit_file','end_edit_session','find_symbol','grep','list_files','open_project','project_status','read_file',
-      'remove_directory','rename_file','start_edit_session']);
+    assert.deepEqual(tools.map(t=>t.name),['list_files','read_file','grep','find_symbol',
+      'start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project',
+      'create_file','edit_file','rename_file','delete_file','create_directory','remove_directory',
+      'project_summary','project_tree','file_outline','get_function','get_struct','get_callers','get_callees',
+      'get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
+      'copy_file','append_file','edit_lines',...require('../work/git-tools.cjs').gitTools.map(t=>t.name)]);
     assert.equal(fs.readFileSync(board,'utf8'),'');
     assert.equal((await guest('mcpListen',project)).phase,'waiting');
     const pending=mac('tools/call',{name:'read_file',arguments:{path,start_line:2,end_line:99},
@@ -198,6 +201,51 @@ async function main(){
     assert.equal(fs.readFileSync(target,'utf8'),content);
     assert.equal(new Set(frames.filter(s=>s.startsWith('B512 CHANGE '))).size,2);
     assert.equal(new Set(frames.filter(s=>s.startsWith('R512 S '))).size,2);
+
+    // The local snapshot was closed above. The new function is only available
+    // through the live project index on the guest, including after an edit.
+    const source='int fixture_value(void) {\n    return 17;\n}\n';
+    const symbol={path,symbol:'fixture_value'};
+    fs.writeFileSync(file,source);
+    const localGit=(...args)=>execFileSync('/usr/bin/git',args,{cwd:project,stdio:'pipe',
+      env:{PATH:'/usr/bin:/bin',HOME:tmp,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',LANG:'C'}});
+    localGit('init','-q','-b','main');
+    localGit('config','user.name','MCP fixture');
+    localGit('config','user.email','mcp@example.invalid');
+    localGit('add','--',path);
+    localGit('commit','-qm','Initial fixture');
+    changeDecision=false;
+    assert.equal((await guest('mcpStartEdits',project)).phase,'pairing');
+    const pairing=await invoke('start_edit_session');
+    const code=pairing.match(/\b\d{8}\b/)?.[0];
+    assert.ok(code,'missing session code');
+    assert.ok((await waitFor('confirmEdits')).request.includes(code));
+    changeDecision=true;
+    await guest('mcpEnableBothGit');
+    await waitFor('editing');
+    async function indexed(name,args){
+      for(let attempt=0;attempt<6;attempt++){
+        const reply=await invoke(name,args);
+        const json=JSON.parse(reply);
+        if(json.building!==true)return reply;
+        await pause(80);
+      }
+      assert.fail(name+' still building for the test project');
+    }
+    await indexed('project_summary');
+    assert.match(await indexed('get_function',symbol),/return 17;/);
+    assert.match(await invoke('edit_file',{path,old_text:'return 17;',new_text:'return 42;'}),/применено/);
+    assert.equal(fs.readFileSync(file,'utf8'),source.replace('return 17;','return 42;'));
+    const updated=await indexed('get_function',symbol);
+    assert.match(updated,/return 42;/);
+    assert.doesNotMatch(updated,/return 17;/);
+    assert.match(JSON.parse(await invoke('git_diff',{path})).text,/return 42;/);
+    assert.equal(JSON.parse(await invoke('git_review')).ok,false);
+    await invoke('git_stage',{paths:[path]});
+    assert.match(localGit('diff','--cached').toString(),/return 42;/);
+    assert.equal(JSON.parse(await invoke('git_review')).ok,true);
+    assert.match(await invoke('end_edit_session'),/завершена/);
+    await waitFor('done');
     const sent=fs.readFileSync(board+'.sent','utf8').trimEnd().split('\n');
     assert.ok(sent.some(s=>s.startsWith('Q512 D ')));
     assert.ok(new Set(sent.filter(s=>s.startsWith('W512 D '))).size>=3);
@@ -205,7 +253,7 @@ async function main(){
     stopping=true;
     for(const {child} of children)child.stdin.end();
     for(const {closed} of children)assert.equal(await closed,0);
-    console.log('MCP stdio → GTK → preview → approval → probe → project → local queries → log → create → decline OK,',
+    console.log('MCP stdio → GTK → preview → approval → probe → project → local queries → log → create → decline → index → edit → reindex → diff → stage → review OK,',
       Buffer.byteLength(expected),'bytes in',packets.size,'distinct data packets ≤512 bytes');
   }
   try{

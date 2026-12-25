@@ -28,7 +28,10 @@ const [handshake,discovery]=rpc.trim().split('\n').map(s=>JSON.parse(s));
 assert.equal(handshake.result.serverInfo.version,version);
 assert.deepEqual(discovery.result.tools.map(t=>t.name),['list_files','read_file','grep','find_symbol',
   'start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project',
-  'create_file','edit_file','rename_file','delete_file','create_directory','remove_directory']);
+  'create_file','edit_file','rename_file','delete_file','create_directory','remove_directory',
+  'project_summary','project_tree','file_outline','get_function','get_struct','get_callers','get_callees',
+  'get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
+  'copy_file','append_file','edit_lines',...require('./git-tools.cjs').gitTools.map(t=>t.name)]);
 const localRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only'],{input,encoding:'utf8',timeout:12000});
 assert.equal(localRpc,rpc);
 const editsRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only','--session-edits'],{input,encoding:'utf8',timeout:12000});

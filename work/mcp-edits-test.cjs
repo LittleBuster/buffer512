@@ -13,7 +13,7 @@ const {prepareChange,projectIdentity}=require('./project-change.cjs');
 const {decode}=require('./protocol.cjs');
 
 const timing={poll:2,tick:4,retry:60,handshake:650,watchdog:1200,wait:2000,
-  finish:160,invite:250,invitePoll:8,total:3200,review:3500,editTTL:15000};
+  finish:160,invite:250,invitePoll:8,total:3200,review:3500};
 const example={path:'main.c',content:'// REMOTE_BODY\nint oldValue;\n'};
 const original='// LOCAL_PREVIEW_ONLY\nint unchanged;\n';
 
@@ -27,7 +27,7 @@ function fixture(t,opts={}) {
     async write(frame){writes[side].push(frame);clip.text=frame}
   });
   const control=new AbortController(), prepared=[],activities=[];
-  const options={version:'1.5.0',timing:{...timing,...opts.timing}};
+  const options={version:'1.5.1',timing:{...timing,...opts.timing},runGit:opts.runGit,createIndex:opts.createIndex};
   const guestLog=createActivity();
   const guest=(opts.direct?createEditGuest:createSessionGuest)(board('guest'),{...options,projectIdentity,activity:guestLog,
     prepareChange:async(...values)=>{
@@ -247,14 +247,18 @@ test('direct guest discards an expired comparison code and ignores a late enable
   assert.equal(fs.existsSync(f.path),false);
 });
 
-test('a short edit TTL expires the guest permission without requiring another command',async t=>{
-  const f=fixture(t,{timing:{editTTL:300}});
+test('an idle granted session survives a year, but explicit end still revokes access',async t=>{
+  const f=fixture(t);
   await f.enable();
-  await f.wait('error');
-  assert.equal(f.guest.busy(),false);
-  await assert.rejects(f.call('create_file',example));
-  assert.deepEqual(f.prepared,[]);
-  assert.equal(fs.existsSync(f.path),false);
+  const now=Date.now.bind(Date);
+  t.mock.method(Date,'now',()=>now()+365*86400000);
+  await pause(40);
+  assert.equal((await f.send()).phase,'editing');
+  await change(f,'create_file',example);
+  await change(f,'end_edit_session',{},'ended');
+  await f.wait('done');
+  await assert.rejects(f.call('delete_file',{path:example.path}));
+  assert.equal(fs.readFileSync(f.path,'utf8'),example.content);
 });
 
 test('session-only writes never fall back to a manual change invitation',async t=>{
@@ -284,4 +288,62 @@ test('replacing the selected directory after approval cannot redirect subsequent
   await assert.rejects(f.call('create_file',example));
   assert.equal(fs.existsSync(f.path),false);
   assert.equal(fs.existsSync(join(f.temp,'previous',example.path)),false);
+});
+
+for(const [action,mode,git] of [
+  ['mcpEnableIndex','index',false],['mcpEnableIndexGit','index',true],
+  ['mcpEnableBoth','both',false],['mcpEnableBothGit','both',true],
+  ['mcpEnableEdits','edits',false],['mcpEnableEditsGit','edits',true]
+])test('signed session limits index, Git and writes to the approved mode '+action,async t=>{
+  let opened=0,read=0,closed=0;
+  const ran=[];
+  const f=fixture(t,{
+    createIndex(){
+      opened++;
+      return {
+        async query(){read++;return {items:['test.c']}},
+        invalidate(){},
+        async close(){closed++}
+      };
+    },
+    async runGit(root,name){ran.push(name);return {text:name}}
+  });
+  const writing=mode!=='index',index=mode!=='edits';
+  for(const name of ['project_tree','git_status'])await assert.rejects(f.call(name));
+  await f.pair();
+  await f.send(action);
+  const state=await f.wait('editing');
+  assert.equal(state.mode,mode);
+  assert.equal(state.git,git);
+  assert.equal(opened,Number(index));
+  for(const [name,args,allowed] of [
+    ['git_status',{},git],['git_review',{},git],['git_push',{},git&&writing],
+    ['project_tree',{},index],['create_file',example,writing],
+    ['copy_file',{path:example.path,new_path:'other.c'},writing]
+  ]){
+    const reply=f.call(name,args);
+    if(!allowed)await assert.rejects(reply,/не разрешает/);
+    else if(name==='project_tree')assert.deepEqual(JSON.parse(await reply),{items:['test.c']});
+    else if(name.startsWith('git_'))assert.equal(JSON.parse(await reply).text,name);
+    else assert.match(await reply,/применено/);
+    assert.equal((await f.send()).phase,'editing');
+  }
+  assert.equal(read,Number(index));
+  assert.deepEqual(ran,git?['git_status','git_review',...(writing?['git_push']:[])]:[]);
+  assert.equal(fs.existsSync(f.path),writing);
+  await f.call('end_edit_session');
+  await f.wait('done');
+  assert.equal(closed,Number(index));
+  await assert.rejects(f.call('project_tree'));
+  await assert.rejects(f.call('git_review'));
+});
+
+test('a guest can grant a fresh session after cancelling an unused one',async t=>{
+  const f=fixture(t);
+  await f.pair();
+  await f.send('mcpCancel');
+  await f.enable();
+  await change(f,'create_file',example);
+  await f.call('end_edit_session');
+  await f.wait('done');
 });

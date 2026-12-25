@@ -5,7 +5,7 @@ const fs=require('node:fs/promises');
 const {O_WRONLY,O_CREAT,O_EXCL,O_NOFOLLOW,O_RDONLY,O_DIRECTORY}=require('node:fs').constants;
 const {type}=require('node:os');
 const {join}=require('node:path');
-const {randomUUID}=require('node:crypto');
+const {createHash,randomUUID}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const {checkedRoot,relativeParts,isSource,sourceText,openEntry,readSource}=require('./project.cjs');
 
@@ -35,6 +35,30 @@ function replacement(before,oldText,newText){
   check(oldText!==newText,'Новый фрагмент совпадает с исходным.');
   // Slicing keeps $&, $1 and similar replacement characters literal.
   return textFor(before.slice(0,pos)+newText+before.slice(pos+oldText.length));
+}
+function replaceLines(before,start,end,text,expected){
+  // The index hashes readSource() text. Keep original bytes for untouched
+  // lines, the backup and the second inspection, including CRLF separators.
+  const hash=createHash('sha256').update(before.replaceAll('\r\n','\n')).digest('hex');
+  check(typeof expected==='string'&&expected.toLowerCase()===hash,
+    'SHA-256 файла не совпадает. Запроси актуальную версию перед правкой.');
+  const offsets=[0];
+  for(let i=0;i<before.length;i++)if(before[i]==='\n')offsets.push(i+1);
+  if(offsets.at(-1)!==before.length)offsets.push(before.length);
+  // The final offset also permits insertion after the last physical line.
+  check(Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=1&&
+    end>=start-1&&end<offsets.length,'Проверь диапазон строк.');
+  const from=offsets[start-1],to=offsets[end];
+  let block=textFor(text).replaceAll('\r\n','\n');
+  if(block){
+    if(from>0&&before[from-1]!=='\n')block='\n'+block;
+    if((to<before.length||before.endsWith('\n'))&&!block.endsWith('\n'))block+='\n';
+    const eol=before.slice(from,to).match(/\r?\n/)?.[0]??before.match(/\r?\n/)?.[0];
+    if(eol==='\r\n')block=block.replaceAll('\n',eol);
+  }
+  const result=textFor(before.slice(0,from)+block+before.slice(to));
+  check(result!==before,'В запросе нет изменений.');
+  return result;
 }
 async function absent(target){
   try{await fs.lstat(target)}catch(e){if(e.code==='ENOENT')return;throw e}
@@ -239,18 +263,27 @@ async function prepareChange(root,name,args,options){
     const recoverable=options!==undefined;
     const rootId=options?.rootId;
     if(recoverable)check(options?.recoverable===true&&typeof rootId==='string'&&rootId.length>0,changed);
-    check(['create_file','edit_file','delete_file','rename_file','create_directory','remove_directory'].includes(name));
-    const {path,new_path:newPath,content,old_text:oldText,new_text:newText}=args;
+    const sessionOnly=['copy_file','append_file','edit_lines'].includes(name);
+    check(sessionOnly?recoverable:
+      ['create_file','edit_file','delete_file','rename_file','create_directory','remove_directory'].includes(name));
+    const {path,new_path:newPath,content,old_text:oldText,new_text:newText,
+      start_line:start,end_line:end,expected_sha256:hash}=args;
     const directory=name==='create_directory'||name==='remove_directory';
     const creating=name==='create_file'||name==='create_directory';
     const folder=checkedRoot(root);
     check(folder===root);
-    const source=partsFor(path,directory),dest=name==='rename_file'?partsFor(newPath):null;
+    const source=partsFor(path,directory);
+    const dest=name==='rename_file'||name==='copy_file'?partsFor(newPath):null;
     const inspectNow=visit=>inspect(folder,source,dest,directory,creating,rootId,visit);
     const approved=await inspectNow(({snapshot})=>snapshot);
     let after;
     if(name==='create_file')after=textFor(content);
     if(name==='edit_file')after=replacement(approved.before,oldText,newText);
+    if(name==='append_file'){
+      check(textFor(content).length>0,'Нужен непустой текст для добавления.');
+      after=textFor(approved.before+content);
+    }
+    if(name==='edit_lines')after=replaceLines(approved.before,start,end,newText,hash);
     let used=false;
     async function apply(){
       check(!used,'Этот запрос уже использован.');
@@ -259,9 +292,13 @@ async function prepareChange(root,name,args,options){
         await inspectNow(async context=>{
           const {snapshot,target,entry,dest}=context;
           check(isDeepStrictEqual(snapshot,approved),changed);
-          if(recoverable&&(name==='edit_file'||name==='delete_file'))await saveOriginal(context,source);
+          if(recoverable&&['edit_file','append_file','edit_lines','delete_file'].includes(name))
+            await saveOriginal(context,source);
           switch(name){
-            case 'create_file':case 'edit_file':await writeFile(context,after);break;
+            case 'create_file':case 'edit_file':case 'append_file':case 'edit_lines':
+              await writeFile(context,after);break;
+            case 'copy_file':
+              await writeFile({target:dest,recheck:context.recheck},snapshot.before);break;
             case 'delete_file':await fs.unlink(target.path);break;
             case 'rename_file':await moveFile(target.path,dest.path,entry.version);break;
             case 'create_directory':await fs.mkdir(target.path,{mode:0o700});break;
@@ -273,7 +310,7 @@ async function prepareChange(root,name,args,options){
         throw Error('Не удалось применить изменение. Проверь путь и права доступа, затем повтори просмотр.');
       }
     }
-    return Object.freeze({preview:preview(name,path,newPath,approved.before,after),apply});
+    return Object.freeze({preview:sessionOnly?'':preview(name,path,newPath,approved.before,after),apply});
   }catch(e){
     if(e instanceof ChangeError)throw e;
     throw Error(unavailable);
