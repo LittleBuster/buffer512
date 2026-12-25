@@ -32,22 +32,58 @@ test('MCP log displays newest start first, breaks ties by insertion and follows 
   assert.ok(map.mcpTable.hidden);
 });
 
-test('MCP is the initial tab and the config separates read permissions from Git writes',()=>{
-  const {indexTools}=require('./index-tools.cjs');
-  const {gitTools,gitReadOnly}=require('./git-tools.cjs');
-  const {changeTools,sessionChanges,tools}=require('./mcp-tools.cjs');
+test('MCP is the initial tab',()=>{
   assert.match(html,/<nav[^>]*>\s*<button id="mcpTab" aria-pressed="true"/);
   assert.match(html,/<section id="mcpPanel" aria-labelledby="mcpTab">/);
   assert.ok(html.includes("switchTo('mcp');"));
-  const body=html.slice(html.indexOf('function showMcpConfig('),html.indexOf('async function loadMcp('));
-  const map={},lookup=id=>map[id]??={checked:false};
-  const configure=new Function('$',body+'\nreturn showMcpConfig;')(lookup);
-  configure('/app');
-  assert.doesNotMatch(lookup('mcpConfig').textContent,/approval_mode = "approve"/);
-  for(const id of ['mcpSnapshotOnly','mcpAutoEdit','mcpAutoIndex','mcpAutoGit'])lookup(id).checked=true;
-  configure('/app');
-  const approved=[...lookup('mcpConfig').textContent.matchAll(/\.tools\.(\w+)\]/g)].map(m=>m[1]).sort();
-  const expected=[...indexTools,...changeTools,...sessionChanges,...tools,...gitTools.filter(t=>gitReadOnly(t.name))].map(t=>t.name).sort();
-  assert.deepEqual(approved,expected);
-  assert.ok(!approved.includes('git_push')&&!approved.includes('git_commit')&&!approved.includes('git_rebase'));
+});
+
+test('MCP defaults to all permissions and offers independent control of each group',async()=>{
+  const {indexTools}=require('./index-tools.cjs');
+  const {gitTools,gitReadOnly}=require('./git-tools.cjs');
+  const {changeTools,sessionChanges,tools,sessionTools}=require('./mcp-tools.cjs');
+  const groups={
+    mcpAutoSession:sessionTools,mcpSnapshotOnly:tools,mcpAutoIndex:indexTools,
+    mcpAutoEdit:[...changeTools,...sessionChanges],
+    mcpAutoGit:gitTools.filter(t=>gitReadOnly(t.name)),
+    mcpAutoGitWrite:gitTools.filter(t=>!gitReadOnly(t.name))
+  };
+  const path='C:\\Программы\\Буфер 512.exe';
+  const map={},lookup=id=>map[id]??={};
+  const ids=Object.keys(groups);
+  const fields=[...html.matchAll(/<input id="(mcp\w+)" type="checkbox"([^>]*)>/g)];
+  assert.deepEqual(fields.map(m=>m[1]).sort(),[...ids].sort());
+  for(const [,id,attrs] of fields)lookup(id).checked=/\bchecked\b/.test(attrs);
+  lookup('mcpHelp').showModal=()=>{};
+  const body=html.slice(html.indexOf('const mcpPermissions='),html.indexOf("$('mcpButton').onclick"));
+  const noop=()=>{};
+  const open=new Function('$','request','lockMcp','showMcpViewer','showMcpStorage',body+'\nreturn loadMcp;')
+    (lookup,async()=>({path}),noop,noop,noop);
+  await open(true);
+  assert.ok(ids.every(id=>lookup(id).checked));
+  const config=()=>lookup('mcpConfig').textContent;
+  assert.match(config(),/^default_tools_approval_mode = "approve"$/m);
+  assert.ok(config().includes('command = '+JSON.stringify(path)));
+  assert.doesNotMatch(config(),/\.tools\./);
+  for(let mask=0;mask<2**ids.length;mask++){
+    ids.forEach((id,i)=>{lookup(id).checked=!!(mask&(1<<i))});
+    const selected=ids.filter(id=>lookup(id).checked);
+    lookup(ids[0]).onchange();
+    const text=config();
+    const flags=['--mcp'];
+    if(selected.includes('mcpSnapshotOnly'))flags.push('--snapshot-only');
+    if(selected.includes('mcpAutoEdit'))flags.push('--session-edits');
+    assert.ok(text.includes('args = '+JSON.stringify(flags)+'\n'));
+    const full=selected.length===ids.length;
+    assert.ok(text.includes('default_tools_approval_mode = "'+(full?'approve':'prompt')+'"'));
+    const approved=[...text.matchAll(/\[mcp_servers\.buffer512\.tools\.(\w+)\]\napproval_mode = "approve"/g)].map(m=>m[1]).sort();
+    const expected=full?[]:selected.flatMap(id=>groups[id].map(t=>t.name)).sort();
+    assert.deepEqual(approved,expected);
+  }
+  lookup('mcpAutoGitWrite').checked=false;
+  lookup('mcpAutoGitWrite').onchange();
+  await open(true);
+  assert.match(config(),/\.tools\.git_review\]/);
+  assert.doesNotMatch(config(),/\.tools\.git_(push|commit|rebase)\]/);
+  assert.match(config(),/^default_tools_approval_mode = "prompt"$/m);
 });

@@ -481,8 +481,7 @@ static gboolean store_folder(const char *path) {
 static void display_folder(void) {
     set(mcp.directory, mcp.root ? mcp.root : "Папка не выбрана");
     gtk_widget_set_tooltip_text(mcp.directory, mcp.root);
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mcp.remember),
-        mcp.root && !g_strcmp0(mcp.root, mcp.saved_root));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mcp.remember), mcp.root != NULL);
 }
 
 static GtkWidget *mcp_text(GtkWidget *parent, gint height, gboolean expand) {
@@ -644,19 +643,20 @@ static const char *permission_action(void) {
     return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.git)) ? mode->git_action : mode->action;
 }
 
-static void mode_changed(GtkWidget *widget, gpointer unused) {
-    (void)unused;
-    if ((widget != mcp.mode && widget != mcp.git) || !gtk_widget_get_visible(mcp.mode)) return;
+static char *permission_notice(void) {
     const SessionMode *mode = selected_mode();
-    if (!mode) return;
-    if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.git))) {
-        set(mcp.notice, mode->notice);
-        return;
-    }
+    if (!mode) return g_strdup("Выбери режим доступа к папке.");
+    if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.git))) return g_strdup(mode->notice);
     const char *git = g_str_equal(mode->id, "index")
         ? "Git · только статус, ветки, история и diff."
         : "Git · статус, ветки, история, diff, коммиты и обмен с origin по SSH, включая push.";
-    g_autofree char *details = g_strconcat(mode->notice, "\n", git, NULL);
+    return g_strconcat(mode->notice, "\n", git, NULL);
+}
+
+static void mode_changed(GtkWidget *widget, gpointer unused) {
+    (void)unused;
+    if ((widget != mcp.mode && widget != mcp.git) || !gtk_widget_get_visible(mcp.mode)) return;
+    g_autofree char *details = permission_notice();
     set(mcp.notice, details);
 }
 
@@ -708,10 +708,11 @@ static void show_mcp(Json *state) {
         notice = "Доступ откроется только после сверки кода и твоего разрешения. "
                  "Пока идёт обмен, ничего не копируй.";
     else if (confirm_edits) {
-        /* Never inherit a broader permission from a previous invitation. */
-        gtk_combo_box_set_active(GTK_COMBO_BOX(mcp.mode), 0);
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mcp.git), FALSE);
-        notice = session_modes[0].notice;
+        /* Preselect once for a new invitation. Polls preserve the user's choice. */
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(mcp.mode), "both");
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mcp.git), TRUE);
+        live_notice = permission_notice();
+        notice = live_notice;
     } else if (editing) {
         const char *mode = str(state, "mode");
         const char *title = "Доступ";
@@ -834,9 +835,11 @@ static void mcp_click(GtkWidget *widget, const char *action) {
             style(mcp.status, "bad", TRUE);
             return;
         }
-        if (!g_strcmp0(mcp.root, mcp.saved_root)) g_clear_pointer(&mcp.root, g_free);
+        if (!g_strcmp0(mcp.root, mcp.saved_root)) {
+            g_clear_pointer(&mcp.root, g_free);
+            display_folder();
+        }
         g_clear_pointer(&mcp.saved_root, g_free);
-        display_folder();
         show_mcp(NULL);
         set(mcp.status, "Путь удалён на Ubuntu. Чтобы удалить снимок на Mac, вызови close_project.");
         return;

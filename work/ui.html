@@ -65,7 +65,7 @@ dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
 #mcpHelp h2{font-size:18px}
 #mcpHelp pre{color:var(--mint);background:var(--bg);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;font:13px/1.4 var(--mono);user-select:text;margin:10px 0;max-height:22vh;overflow:auto}
 #mcpHelp label{display:flex;align-items:center;gap:8px;font-weight:550;cursor:pointer;margin-bottom:4px}
-#mcpSnapshotOnly,#mcpAutoEdit,#mcpAutoIndex,#mcpAutoGit{accent-color:var(--mint);margin:0}
+#mcpHelp input[type=checkbox]{accent-color:var(--mint);margin:0}
 #mcpHelp .row{justify-content:space-between}
 #mcpHelp p,#mcpHelp ol{margin:0 0 10px;color:#c5cdd7}
 #mcpHelp ol{padding-left:22px}
@@ -265,7 +265,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <details open>
 <summary>Сессия проекта</summary>
 <ol>
-<li>На Ubuntu открой <b>MCP → Выбрать папку</b> и при желании включи <b>«Запомнить проект»</b>.</li>
+<li>На Ubuntu открой <b>MCP → Выбрать папку</b>. Если нужен временный снимок, сними отметку <b>«Запомнить проект»</b>.</li>
 <li>Нажми <b>«Сессия проекта»</b> и проверь снимок.</li>
 <li>Нажми <b>«Поделиться снимком»</b> и вызови <code>open_project</code> в Codex.</li>
 </ol>
@@ -278,7 +278,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <p>На Ubuntu выбери папку и нажми <b>«Сессия MCP»</b>. Вызови <code>start_edit_session</code> в Codex, сравни код на обеих сторонах и выбери режим.</p>
 <p><b>Только индекс</b> позволяет искать символы и читать фрагменты актуального кода. У каждого проекта своя база SQLite на Ubuntu. Для обзора вызови <code>project_summary</code>.</p>
 <p><b>Только правки</b> позволяет менять и удалять файлы без отдельных подтверждений. Прежние версии попадают в <code>.buffer512-trash</code>. Для обоих действий выбери <b>«Индекс и правки»</b>.</p>
-<p>Для работы с репозиторием дополнительно включи <b>Git</b> на Ubuntu. В режиме индекса доступны история и различия. Право на запись также разрешает коммиты, rebase и обмен с origin по SSH.</p>
+<p>На Ubuntu по умолчанию выбраны <b>«Индекс и правки»</b> и <b>Git</b>. После сверки кода нажми <b>«Разрешить»</b>. Для просмотра без записи выбери <b>«Только индекс»</b>. Сними отметку Git, чтобы закрыть доступ к репозиторию.</p>
 <p>Сессия действует без ограничения времени, пока на Ubuntu открыта вкладка MCP. Остановить доступ можно кнопкой <b>«Завершить сессию»</b> или командой <code>end_edit_session</code>.</p>
 <p>Для одной операции с просмотром используй <b>«Принять правку»</b> вместо сессии, если отключён режим автоматических правок в настройках Codex.</p>
 </details>
@@ -289,11 +289,14 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <details>
 <summary>Настройка MCP в Codex</summary>
 <p>Добавь этот блок в <code>~/.codex/config.toml</code> и перезапусти Codex. Если раздел buffer512 уже есть, замени его вместе с подразделами.</p>
-<label><input id="mcpSnapshotOnly" type="checkbox" aria-describedby="mcpModeInfo">Чтение только из снимка без запросов Codex</label>
-<label><input id="mcpAutoEdit" type="checkbox" aria-describedby="mcpModeInfo">Правки и удаление без запросов внутри разрешённой сессии</label>
-<label><input id="mcpAutoIndex" type="checkbox" aria-describedby="mcpModeInfo">Запросы к индексу без подтверждений Codex</label>
-<label><input id="mcpAutoGit" type="checkbox" aria-describedby="mcpModeInfo">Просмотр статуса, истории и различий Git без подтверждений Codex</label>
-<p id="mcpModeInfo" class="footnote">Для индекса, правок и Git открой сессию на Ubuntu и сверь код. Подтверждение в Codex останется для начала сессии, приёма снимка и команд Git, меняющих состояние репозитория.</p>
+<p><b>Без подтверждений в Codex</b></p>
+<label><input id="mcpAutoSession" type="checkbox" checked aria-describedby="mcpModeInfo">Проверка связи, управление сессией и снимком</label>
+<label><input id="mcpSnapshotOnly" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение и поиск только в снимке</label>
+<label><input id="mcpAutoIndex" type="checkbox" checked aria-describedby="mcpModeInfo">Запросы к индексу и чтение кода на Ubuntu</label>
+<label><input id="mcpAutoEdit" type="checkbox" checked aria-describedby="mcpModeInfo">Правки и удаление файлов в разрешённой сессии</label>
+<label><input id="mcpAutoGit" type="checkbox" checked aria-describedby="mcpModeInfo">Просмотр статуса, истории и различий Git</label>
+<label><input id="mcpAutoGitWrite" type="checkbox" checked aria-describedby="mcpModeInfo">Изменения в Git, включая commit, amend, rebase и push</label>
+<p id="mcpModeInfo" class="footnote">Все отметки разрешают любые команды Buffer512 без запросов Codex. На Ubuntu нужно сверить код и разрешить доступ к папке. Сними отметки для операций, которые хочешь подтверждать в Codex.</p>
 <pre id="mcpConfig"></pre>
 <button id="mcpCopy" class="primary">Копировать настройки</button>
 </details>
@@ -570,21 +573,26 @@ function showMcpViewer(viewer){
 function lockMcp(lock){
  $('mcpRefresh').disabled=$('mcpForget').disabled=lock
 }
+const mcpPermissions={
+ mcpAutoSession:['start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project'],
+ mcpSnapshotOnly:['read_file','list_files','grep','find_symbol'],
+ mcpAutoIndex:['project_summary','project_tree','file_outline','get_function','get_struct',
+  'get_callers','get_callees','get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition'],
+ mcpAutoEdit:['create_file','edit_file','rename_file','delete_file','create_directory','remove_directory','copy_file','append_file','edit_lines'],
+ mcpAutoGit:['git_status','git_diff','git_log','git_branches','git_reflog','git_review'],
+ mcpAutoGitWrite:['git_fetch','git_pull','git_push','git_stage','git_unstage','git_commit','git_switch',
+  'git_amend','git_rebase','git_rebase_continue','git_rebase_abort']
+};
 function showMcpConfig(path){
- const restricted=$('mcpSnapshotOnly').checked;
- const editSession=$('mcpAutoEdit').checked;
+ const groups=Object.keys(mcpPermissions);
+ const selected=groups.filter(id=>$(id).checked);
+ const allSelected=selected.length===groups.length;
  const flags=['--mcp'];
- if(restricted)flags.push('--snapshot-only');
- if(editSession)flags.push('--session-edits');
- const args=JSON.stringify(flags);
- let text='[mcp_servers.buffer512]\ncommand = '+JSON.stringify(path)+'\nargs = '+args+'\ntool_timeout_sec = 240\ndefault_tools_approval_mode = "prompt"\n';
- const permissions=[];
- if(restricted)permissions.push('read_file','list_files','grep','find_symbol');
- if(editSession)permissions.push('create_file','edit_file','rename_file','delete_file','create_directory','remove_directory','copy_file','append_file','edit_lines');
- if($('mcpAutoIndex').checked)permissions.push('project_summary','project_tree','file_outline','get_function','get_struct',
-   'get_callers','get_callees','get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition');
- if($('mcpAutoGit').checked)permissions.push('git_status','git_diff','git_log','git_branches','git_reflog','git_review');
- for(const tool of permissions){
+ if($('mcpSnapshotOnly').checked)flags.push('--snapshot-only');
+ if($('mcpAutoEdit').checked)flags.push('--session-edits');
+ let text='[mcp_servers.buffer512]\ncommand = '+JSON.stringify(path)+'\nargs = '+JSON.stringify(flags)+
+  '\ntool_timeout_sec = 240\ndefault_tools_approval_mode = "'+(allSelected?'approve':'prompt')+'"\n';
+ if(!allSelected)for(const tool of selected.flatMap(id=>mcpPermissions[id])){
   text+='\n[mcp_servers.buffer512.tools.'+tool+']\napproval_mode = "approve"\n'
  }
  $('mcpConfig').textContent=text;
@@ -599,8 +607,7 @@ async function loadMcp(open){
   showMcpStorage({saved});
   if(!open)return;
   if(!path)throw Error();
-  for(const id of ['mcpSnapshotOnly','mcpAutoEdit','mcpAutoIndex','mcpAutoGit']){
-   $(id).checked=false;
+  for(const id of Object.keys(mcpPermissions)){
    $(id).onchange=()=>showMcpConfig(path)
   }
   showMcpConfig(path);
