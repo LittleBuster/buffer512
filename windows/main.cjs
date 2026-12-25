@@ -1,6 +1,27 @@
 'use strict';
-const {app,clipboard,BrowserWindow,dialog,ipcMain,safeStorage,shell,session}=require('electron');
+const {app}=require('electron');
 const {join}=require('node:path');
+const args=process.argv.slice(process.defaultApp?2:1);
+const checking=args.includes('--self-test');
+const rpc=args[0]==='--mcp';
+// Windows GUI applications may have no console. Leave a trace in the isolated
+// smoke-test directory and turn startup errors into a failing process exit.
+let trace=()=>{};
+function failCheck(error){
+  trace(error.stack||String(error));
+  app.exit(1);
+}
+if(checking){
+  process.on('uncaughtException',failCheck);
+  if(process.env.CLIP512_TEST_TRACE==='1'){
+    const fs=require('node:fs');
+    const fd=fs.openSync(join(process.cwd(),'smoke.log'),'wx');
+    trace=line=>fs.writeSync(fd,line+'\n');
+  }
+  trace('Starting main process');
+  setTimeout(()=>failCheck(Error('Windows UI test timed out')),40000).unref();
+}
+const {clipboard,BrowserWindow,dialog,ipcMain,safeStorage,shell,session}=require('electron');
 const {pathToFileURL}=require('node:url');
 const {createServices}=require('./services.cjs');
 const {createApp,encode,decode}=require('./protocol.cjs');
@@ -10,10 +31,6 @@ const {createSessionClient}=require('./mcp-session.cjs');
 const {tools,sessionTools,changeTools}=require('./mcp-tools.cjs');
 const {serveMcp}=require('./mcp-server.cjs');
 const version=app.getVersion();
-const args=process.argv.slice(app.isPackaged?1:2);
-const checking=args[0]==='--self-test';
-const rpc=args[0]==='--mcp';
-const root=app.getPath('userData');
 const page=join(__dirname,'ui.html');
 const pageURL=pathToFileURL(page).href;
 const releases='https://github.com/LittleBuster/buffer512/releases/latest';
@@ -25,8 +42,7 @@ const board={
   },
   async write(text){clipboard.writeText(text)}
 };
-const store=makeStore('win32',root);
-const services=createServices(root,safeStorage);
+let store,services;
 const actions=[...tools,...sessionTools,...changeTools];
 function hostText(s){return s.replace(/\bMac\b/g,'Windows')}
 async function server(){
@@ -47,9 +63,14 @@ async function ui(){
   const view=new BrowserWindow({width:980,height:720,minWidth:770,minHeight:555,
     backgroundColor:'#101317',title:'Буфер 512',icon:join(__dirname,'icon.png'),show:false,autoHideMenuBar:true,
     webPreferences:{preload:join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,
-      sandbox:true,webSecurity:true,devTools:false,webviewTag:false}});
+      sandbox:true,webSecurity:true,devTools:false,webviewTag:false,backgroundThrottling:!checking}});
   view.removeMenu();
   const web=view.webContents;
+  if(checking){
+    trace('Window created');
+    web.on('preload-error',(_event,_path,error)=>failCheck(error));
+    web.on('render-process-gone',(_event,details)=>failCheck(Error('Renderer exited: '+details.reason)));
+  }
   web.setWindowOpenHandler(()=>({action:'deny'}));
   web.on('will-navigate',e=>e.preventDefault());
   session.defaultSession.setPermissionRequestHandler((_wc,_permission,done)=>done(false));
@@ -112,26 +133,44 @@ async function ui(){
   });
   await view.loadFile(page);
   if(!checking){view.show();return}
+  trace('Page loaded');
   // Exercise the unpacked executable, preload and local UI with a private
   // profile. Do not copy data, open a release URL or query any real project.
   const sample='Тест 512\n'.repeat(400);
   const packet=encode(sample),parts=packet.start.split(' ');
   if(decode(packet.chunks,+parts[4],parts[5])!==sample||actions.length!==16)throw Error('Core self-test failed');
   const ok=await web.executeJavaScript('('+async function(){
-    for(let i=0;i<100&&document.getElementById('mcpTab').hidden;i++)
-      await new Promise(resolve=>setTimeout(resolve,50));
+    const tab=document.getElementById('mcpTab');
+    if(!window.clip512)throw Error('Missing preload bridge');
+    if(tab.hidden)await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>{observer.disconnect();reject(Error('MCP tab did not load'))},10000);
+      const observer=new MutationObserver(()=>{
+        if(tab.hidden)return;
+        observer.disconnect();
+        clearTimeout(timeout);
+        resolve();
+      });
+      observer.observe(tab,{attributes:true,attributeFilter:['hidden']});
+    });
     const reply=await window.clip512.request({seq:23123,action:'mcpLog'});
-    document.getElementById('mcpTab').click();
+    tab.click();
     return document.getElementById('host').textContent==='Windows'&&
       !document.getElementById('mcpPanel').hidden&&Array.isArray(reply.entries);
   }+')()');
   if(!ok)throw Error('UI self-test failed');
+  trace('UI and MCP log OK');
   app.exit(0);
 }
 if(checking||rpc)app.disableHardwareAcceleration();
 app.on('window-all-closed',()=>{if(!rpc&&!checking)app.quit()});
-app.whenReady().then(rpc?server:ui).catch(error=>{
-  if(checking)console.error(error);
+app.whenReady().then(()=>{
+  trace('Electron ready');
+  const root=app.getPath('userData');
+  store=makeStore('win32',root);
+  services=createServices(root,safeStorage);
+  return rpc?server():ui();
+}).catch(error=>{
+  if(checking)return failCheck(error);
   else if(!rpc)dialog.showErrorBox('Буфер 512','Не удалось открыть приложение.');
   app.exit(1);
 });

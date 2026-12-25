@@ -102,7 +102,7 @@ function build() {
 
   const installed = join(process.env.ProgramFiles || 'C:\\Program Files','7-Zip','7z.exe');
   const zip = fs.existsSync(installed) ? installed : '7z.exe';
-  const scratch = fs.mkdtempSync(join(tmpdir(),'Clip512-test-'));
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(),'Clip512-test-')));
   try {
     const candidate = join(stage,'Clip512-Windows-x86_64.zip');
     fs.rmSync(candidate,{force:true});
@@ -114,7 +114,15 @@ function build() {
       env[key]=join(scratch,key);
       fs.mkdirSync(env[key]);
     }
-    run(join(scratch,'Clip512','Clip512.exe'),['--self-test'],{cwd:scratch,env,timeout:60000});
+    env.CLIP512_TEST_TRACE='1';
+    const log=join(scratch,'smoke.log');
+    try {
+      run(join(scratch,'Clip512','Clip512.exe'),['--self-test','--user-data-dir='+join(scratch,'profile')],
+        {cwd:scratch,env,timeout:60000});
+      assert.match(fs.readFileSync(log,'utf8'),/^UI and MCP log OK$/m);
+    } finally {
+      console.log(fs.existsSync(log)?fs.readFileSync(log,'utf8'):'Windows test did not reach main.cjs');
+    }
     fs.renameSync(candidate,archive);
     console.log('Verified Clip512 '+version+' Windows x86-64 ZIP: '+archive);
   } finally {
