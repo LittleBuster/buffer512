@@ -133,6 +133,7 @@ test('Keychain error is reported to both sides, no plaintext fallback or acknowl
   assert.equal(f.data.stored,null);
   assert.match(await f.call('project_status'),/Активного снимка нет/);
   assert.equal(f.activity.list()[0].status,'error');
+  assert.ok(!f.frames.some(frame=>frame.startsWith('B512 STOP ')),'do not overwrite the error receipt');
 });
 
 test('Guest cancel and review timeout discard files with no publication',async t=>{

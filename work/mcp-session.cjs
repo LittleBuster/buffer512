@@ -5,10 +5,12 @@ const {createGuest,createClient,exchange,stop,decode}=require('./mcp-link.cjs');
 const {validate,sessionTools}=require('./mcp-tools.cjs');
 const {prepareSnapshot,validateSnapshot,querySnapshot}=require('./project.cjs');
 const {createActivity,describe}=require('./mcp-activity.cjs');
+const {createChangeGuest,sendChange,isChange}=require('./mcp-change.cjs');
+const {createEditGuest,createEditClient}=require('./mcp-edits.cjs');
 
 const token=()=>randomBytes(12).toString('base64url');
 const validNonce=s=>typeof s==='string'&&/^[-_A-Za-z0-9]{16}$/.test(s);
-const validVersion=s=>typeof s==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(s);
+const validVersion=s=>typeof s==='string'&&/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(s);
 const mismatch=()=>Error('Ответ не соответствует приглашению. Начни обмен заново.');
 const invitation=(op,id)=>'B512 '+(op==='check'?'CHECK':'SHARE')+' '+id;
 const starts=['mcpPrepare','mcpPrepareSaved','mcpProbe'];
@@ -19,6 +21,8 @@ const base=(phase,message)=>({phase,message,request:'',preview:'',saved:false,pr
 function createSessionGuest(board,options){
   const {version,store,timing={},prepare=prepareSnapshot,activity=createActivity()}=options;
   const single=createGuest(board,{...options,activity});
+  const changes=createChangeGuest(board,{...options,activity});
+  const edits=createEditGuest(board,{...options,activity});
   let current,state,mode='single';
   function finish(ctx,phase,message,saved=false){
     if(current!==ctx)return;
@@ -30,7 +34,7 @@ function createSessionGuest(board,options){
   function launch(ctx,work){
     ctx.task=work().catch(async e=>{
       if(current!==ctx||ctx.signal.aborted)return;
-      if(ctx.invitation)await stop(ctx);
+      if(ctx.invitation&&!ctx.received)await stop(ctx);
       finish(ctx,'error',e.message);
     });
   }
@@ -57,6 +61,7 @@ function createSessionGuest(board,options){
       if(current!==ctx)return;
       state.message='Ожидаю подтверждение от Mac…';
       const ack=decode(await exchange(ctx,'K512'),['nonce','ok','stored'],512);
+      ctx.received=true;
       if(ack.nonce!==nonce||typeof ack.ok!=='boolean'||typeof ack.stored!=='boolean')throw mismatch();
       if(!ack.ok)throw Error('Mac не принял снимок. Проверь сообщение в Codex.');
       if(ack.stored!==ctx.saved)throw mismatch();
@@ -91,10 +96,14 @@ function createSessionGuest(board,options){
   async function handle(msg){
     const {action,seq,text}=msg;
     if(action==='mcpClearLog')activity.clear();
-    if(!current&&!single.busy()){
+    if(!current&&!single.busy()&&!changes.busy()&&!edits.busy()){
       if(starts.includes(action))start(action,text);
       if(action==='mcpListen')mode='single';
+      if(action==='mcpListenChange')mode='change';
+      if(action==='mcpStartEdits')mode='edits';
     }
+    if(mode==='edits')return {seq,mcp:{...await edits.handle(msg),log:activity.list()}};
+    if(mode==='change')return {seq,mcp:{...await changes.handle(msg),log:activity.list()}};
     if(mode==='single'){
       const reply=await single.handle(msg);
       return {seq,mcp:{...reply.mcp,log:activity.list()}};
@@ -113,12 +122,13 @@ function createSessionGuest(board,options){
     }
     return {seq,mcp:{...state,log:activity.list()}};
   }
-  return {handle,busy:()=>!!current||single.busy()};
+  return {handle,busy:()=>!!current||single.busy()||changes.busy()||edits.busy()};
 }
 
 function createSessionClient(board,options={}){
   const {timing={},store,vault,viewer=async()=>'unknown',activity=createActivity()}=options;
   const single=createClient(board,options);
+  const edits=createEditClient(board,options);
   let live,timer,lastContact,expired=false,hadSaved=false;
   function clear(){
     clearTimeout(timer);
@@ -203,7 +213,9 @@ function createSessionClient(board,options={}){
           timer.unref?.();
         }
       }catch(e){
-        if(!signal.aborted)await receipt(false).catch(()=>{});
+        // A completed negative receipt is terminal. STOP would overwrite its
+        // final frame before the other side can display the actual reason.
+        if(!signal.aborted)await receipt(false).then(()=>{ctx.connected=false}).catch(()=>{});
         throw e;
       }
       let warning='';
@@ -227,7 +239,12 @@ function createSessionClient(board,options={}){
       abort.throwIfAborted();
       const sessionTool=sessionTools.some(t=>t.name===name);
       let result;
-      if(sessionTool){
+      if(name==='start_edit_session'||name==='end_edit_session'||
+          (isChange(name)&&(edits.active()||options.sessionEditsOnly))){
+        result=await edits.call(name,args,abort,report,event);
+      }else if(isChange(name)){
+        result=await sendChange(board,options,name,args,abort,report,event);
+      }else if(sessionTool){
         if(!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).length)
           throw Error('Команда не принимает параметры.');
         if(name==='project_status'){
@@ -237,7 +254,7 @@ function createSessionClient(board,options={}){
           const details=current?('Снимок · файлов '+current.files.length+' · '+new Date(current.created).toISOString()+
             (current.expires?' · до '+new Date(current.expires).toISOString():' · сохранён на Mac')):'Активного снимка нет.';
           result='Remote Viewer на Mac · '+local+'. Последний ответ Ubuntu в этом процессе · '+
-            (lastContact||'пока нет')+'. Для проверки сейчас используй check_connection.\n'+details;
+            (lastContact||'пока нет')+'. Для проверки сейчас используй check_connection.\n'+details+'\n'+edits.status();
         }else if(name==='close_project'){
           if(vault)await vault.forget();
           hadSaved=false;

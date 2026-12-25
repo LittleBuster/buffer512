@@ -7,19 +7,29 @@
 /* All data below is synthetic. No real directory needs to exist at the displayed path. */
 static const char sample_root[] = "/проект/проверка";
 
-static void check_journal(void) {
+static Json *check_journal(void) {
     Json *state = json_tokener_parse("{\"phase\":\"done\",\"log\":["
-        "{\"id\":\"1\",\"start\":1700000000000,\"end\":1700000000123,"
+        "{\"id\":\"1\",\"start\":1700000000200,\"end\":1700000000323,"
         "\"action\":\"Проверка\",\"status\":\"done\"},"
         "{\"id\":\"2\",\"start\":1700000000200,\"end\":1700000000656,"
         "\"action\":\"Папка\",\"status\":\"cancelled\"}]}");
+    /* Supply older events last. Reversing the array would put them at the top. */
+    Json *events = get(state, "log");
+    for (int i = 2; i < JOURNAL_LIMIT; i++) {
+        Json *event = json_tokener_parse("{\"action\":\"Ранее\",\"status\":\"done\"}");
+        g_autofree char *id = g_strdup_printf("history-%d", i);
+        json_object_object_add(event, "id", json_object_new_string(id));
+        json_object_object_add(event, "start", json_object_new_int64(1700000000000 + i));
+        json_object_object_add(event, "end", json_object_new_int64(1700000000001 + i));
+        json_object_array_add(events, event);
+    }
     show_mcp(state);
     g_assert_true(gtk_widget_get_visible(mcp.journal));
     g_assert_true(gtk_widget_get_visible(mcp.table));
     g_assert_true(gtk_widget_is_sensitive(mcp.clear));
     GtkTreeIter iter;
     GtkTreeModel *model = GTK_TREE_MODEL(mcp.rows);
-    g_assert_cmpint(gtk_tree_model_iter_n_children(model, NULL), ==, 2);
+    g_assert_cmpint(gtk_tree_model_iter_n_children(model, NULL), ==, JOURNAL_LIMIT);
     g_assert_true(gtk_tree_model_get_iter_first(model, &iter));
     g_autofree char *duration = NULL, *action = NULL;
     gtk_tree_model_get(model, &iter, LOG_DURATION, &duration, LOG_ACTION, &action, -1);
@@ -27,14 +37,70 @@ static void check_journal(void) {
     g_assert_cmpstr(duration, ==, "456 мс");
     show_mcp(state);
     g_assert_true(gtk_list_store_iter_is_valid(mcp.rows, &iter));
+    return state;
+}
+
+/* Run across GTK layout cycles to exercise an actual scrolled list under Xvfb. */
+static gboolean check_scroll(void) {
+    static Json *state;
+    static double position;
+    static guint step;
+    if (!state) {
+        state = check_journal();
+        return FALSE;
+    }
+    Json *events = get(state, "log");
+    GtkAdjustment *offset = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(mcp.table));
+    double top = gtk_adjustment_get_lower(offset);
+    if (step == 0) {
+        if (gtk_adjustment_get_upper(offset) <= gtk_adjustment_get_page_size(offset)) return FALSE;
+        gtk_adjustment_set_value(offset, top + 90);
+        position = gtk_adjustment_get_value(offset);
+        g_assert_cmpfloat(position, >, top);
+        show_mcp(state);
+        g_assert_cmpfloat(gtk_adjustment_get_value(offset), ==, position);
+        json_object_array_put_idx(events, 1, json_tokener_parse(
+            "{\"id\":\"2\",\"start\":1700000000200,\"end\":1700000000700,"
+            "\"action\":\"Обновлено\",\"status\":\"done\"}"));
+        show_mcp(state);
+        step++;
+        return FALSE;
+    }
+    if (step == 1) {
+        g_assert_cmpfloat(gtk_adjustment_get_value(offset), ==, position);
+        /* A full log rolls over without changing length. Newest wins the time tie. */
+        json_object_array_del_idx(events, 0, 1);
+        json_object_array_add(events, json_tokener_parse(
+            "{\"id\":\"3\",\"start\":1700000000200,\"end\":1700000000800,"
+            "\"action\":\"Новое\",\"status\":\"done\"}"));
+        show_mcp(state);
+        step++;
+        return FALSE;
+    }
+    g_assert_cmpfloat(gtk_adjustment_get_value(offset), ==, top);
+    GtkTreeIter iter;
+    GtkTreeModel *model = GTK_TREE_MODEL(mcp.rows);
+    g_assert_true(gtk_tree_model_get_iter_first(model, &iter));
+    g_autofree char *action = NULL, *previous = NULL;
+    gtk_tree_model_get(model, &iter, LOG_ACTION, &action, -1);
+    g_assert_cmpstr(action, ==, "Новое");
+    g_assert_true(gtk_tree_model_iter_next(model, &iter));
+    gtk_tree_model_get(model, &iter, LOG_ACTION, &previous, -1);
+    g_assert_cmpstr(previous, ==, "Обновлено");
     json_object_put(state);
+    state = NULL;
     gtk_button_clicked(GTK_BUTTON(mcp.clear));
     g_assert_cmpuint(mcp.seq, >, 0);
+    return TRUE;
 }
 
 static void check_session(void) {
     g_assert_true(gtk_widget_is_sensitive(mcp.probe));
     g_assert_false(gtk_widget_is_sensitive(mcp.prepare));
+    g_assert_false(gtk_widget_is_sensitive(mcp.listen_change));
+    g_assert_false(gtk_widget_is_sensitive(mcp.start_edits));
+    g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
+    g_assert_false(gtk_widget_get_visible(mcp.apply_change));
     g_assert_false(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.remember)));
     g_assert_false(gtk_widget_get_visible(mcp.share));
     Json *probe = json_tokener_parse("{\"phase\":\"probing\"}");
@@ -48,6 +114,8 @@ static void check_session(void) {
     show_mcp(NULL);
     g_assert_true(gtk_widget_is_sensitive(mcp.prepare));
     g_assert_true(gtk_widget_is_sensitive(mcp.listen));
+    g_assert_true(gtk_widget_is_sensitive(mcp.listen_change));
+    g_assert_true(gtk_widget_is_sensitive(mcp.start_edits));
 
     GString *text = g_string_new("// src/main.c  \n");
     while (text->len < 192 * 1024) g_string_append(text, "int alpha; // b\n");
@@ -98,6 +166,83 @@ static void check_session(void) {
     g_assert_cmpint(st.st_mode & 0777, ==, 0600);
 }
 
+static void check_change(void) {
+    Json *change = json_tokener_parse("{\"phase\":\"reviewChange\","
+        "\"request\":\"Изменение · src/main.c\",\"preview\":\"-old\\n+new\"}");
+    show_mcp(change);
+    g_assert_true(gtk_widget_get_visible(mcp.apply_change));
+    g_assert_true(gtk_widget_is_sensitive(mcp.apply_change));
+    g_assert_false(gtk_widget_get_can_default(mcp.apply_change));
+    g_assert_false(gtk_widget_get_receives_default(mcp.apply_change));
+    g_assert_true(gtk_window_get_focus(ui_window()) == mcp.decline);
+    g_assert_false(gtk_widget_get_visible(mcp.share));
+    g_assert_false(gtk_widget_get_visible(mcp.approve));
+    g_assert_true(gtk_widget_get_visible(mcp.request));
+    GtkWidget *title = gtk_bin_get_child(GTK_BIN(mcp.request));
+    g_assert_true(gtk_style_context_has_class(gtk_widget_get_style_context(title), "change"));
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(title));
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    g_autofree char *path = gtk_text_buffer_get_text(buffer, &start, &end, TRUE);
+    g_assert_cmpstr(path, ==, str(change, "request"));
+    show_mcp(change);
+    json_object_put(change);
+    g_assert_cmpuint(mcp.seq, ==, 0);
+    show_mcp(NULL);
+    g_assert_false(gtk_widget_get_visible(mcp.apply_change));
+    g_assert_false(gtk_style_context_has_class(gtk_widget_get_style_context(title), "change"));
+}
+
+static void check_edit_session(void) {
+    /* No real invitation or permission is sent in this UI test. */
+    Json *pairing = json_tokener_parse("{\"phase\":\"pairing\",\"message\":\"start_edit_session\"}");
+    show_mcp(pairing);
+    json_object_put(pairing);
+    g_assert_true(mcp.polling);
+    g_assert_false(gtk_widget_get_visible(mcp.choose));
+    g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(mcp.status)), ==, "start_edit_session");
+
+    Json *confirm = json_tokener_parse("{\"phase\":\"confirmEdits\","
+        "\"request\":\"Код сверки 123456\",\"message\":\"Сверь код с Mac.\"}");
+    show_mcp(confirm);
+    g_assert_true(gtk_widget_is_sensitive(mcp.enable_edits));
+    g_assert_true(gtk_widget_get_visible(mcp.enable_edits));
+    g_assert_false(gtk_widget_get_can_default(mcp.enable_edits));
+    g_assert_false(gtk_widget_get_receives_default(mcp.enable_edits));
+    g_assert_true(gtk_window_get_focus(ui_window()) == mcp.close);
+    g_assert_cmpuint(mcp.review_ticks, >, 0);
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(mcp.status)), ==, str(confirm, "message"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), ".buffer512-trash"));
+    g_assert_true(gtk_widget_get_visible(mcp.request));
+    GtkWidget *view = gtk_bin_get_child(GTK_BIN(mcp.request));
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    g_autofree char *details = gtk_text_buffer_get_text(buffer, &start, &end, TRUE);
+    g_assert_nonnull(strstr(details, str(confirm, "request")));
+    g_assert_nonnull(strstr(details, sample_root));
+    show_mcp(confirm);
+    json_object_put(confirm);
+    g_assert_cmpuint(mcp.seq, ==, 0);
+
+    Json *active = json_tokener_parse("{\"phase\":\"editing\",\"message\":\"Осталось 29 минут\"}");
+    show_mcp(active);
+    json_object_put(active);
+    g_assert_true(mcp.polling);
+    g_assert_true(gtk_style_context_has_class(gtk_widget_get_style_context(mcp.heading), "live"));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(mcp.status)), ==, "Осталось 29 минут");
+    g_assert_true(gtk_widget_get_visible(mcp.journal));
+    g_assert_false(gtk_widget_get_visible(mcp.choose));
+    g_assert_false(gtk_widget_get_visible(mcp.start_edits));
+    g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
+    g_assert_false(gtk_widget_get_visible(mcp.listen_change));
+    g_assert_false(gtk_widget_get_visible(mcp.listen));
+    g_assert_false(gtk_widget_get_visible(mcp.prepare));
+    g_assert_true(gtk_widget_is_sensitive(mcp.close));
+    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(mcp.close)), ==, "Завершить правки");
+}
+
 static gboolean exercise(gpointer arg) {
     (void)arg;
     static guint phase;
@@ -127,10 +272,11 @@ static gboolean exercise(gpointer arg) {
         g_assert_false(gtk_widget_get_sensitive(mcp.listen));
         g_assert_false(gtk_widget_get_visible(mcp.approve));
     } else if (phase == 2) {
-        check_journal();
+        if (!check_scroll()) return G_SOURCE_CONTINUE;
     } else if (phase == 3) {
         g_assert_cmpint(gtk_tree_model_iter_n_children(GTK_TREE_MODEL(mcp.rows), NULL), ==, 0);
         check_session();
+        check_change();
         /* Drive the local view without requesting or sending a real file. */
         Json *request = json_tokener_parse("{\"phase\":\"request\",\"request\":\"test.c\"}");
         show_mcp(request);
@@ -148,8 +294,10 @@ static gboolean exercise(gpointer arg) {
         g_assert_cmpuint(mcp.seq, >, 0);
     } else if (phase == 4) {
         g_assert_false(gtk_widget_get_visible(mcp.preview));
+        check_edit_session();
         gtk_button_clicked(GTK_BUTTON(ui.tabs[0]));
         g_assert_null(mcp.panel);
+        g_assert_false(mcp.polling);
         g_assert_cmpuint(ui.mcp_cancel, >, 0);
     } else if (phase == 5) {
         gtk_button_clicked(GTK_BUTTON(ui.mcp));
@@ -158,6 +306,9 @@ static gboolean exercise(gpointer arg) {
         g_assert_cmpstr(mcp.root, ==, sample_root);
         g_assert_true(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.remember)));
         g_assert_true(gtk_widget_get_visible(mcp.forget));
+        g_assert_true(gtk_widget_is_sensitive(mcp.start_edits));
+        g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
+        g_assert_false(gtk_style_context_has_class(gtk_widget_get_style_context(mcp.heading), "live"));
         g_assert_false(mcp.polling);
         g_assert_cmpuint(mcp.seq, ==, 0);
         gtk_button_clicked(GTK_BUTTON(mcp.forget));

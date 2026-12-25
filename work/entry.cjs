@@ -3,12 +3,13 @@ const native=process.platform==='linux' && process.argv.includes('--gtk-native')
 const board=native?nativeIO.makeNativeClipboard(reply,process.argv.includes('--wayland')?'wayland':'gtk'):clip;
 const store=preferences.makeStore();
 const transfer = proto.createApp(board,{store});
-const guest=native && mcpSession.createSessionGuest(board,{store,query:project.queryProject,version:appVersion});
+const guest=native && mcpSession.createSessionGuest(board,{store,query:project.queryProject,
+  prepareChange:projectChange.prepareChange,projectIdentity:projectChange.projectIdentity,version:appVersion});
 const updates=updater.createUpdates(appVersion);
 async function api(msg){
   if(['updates','updateLogin','updateState','updateLogout'].includes(msg?.action))return updates(msg);
   if(guest && typeof msg?.action==='string' && msg.action.startsWith('mcp')){
-    if(['mcpListen','mcpPrepare','mcpPrepareSaved','mcpProbe'].includes(msg.action)){
+    if(['mcpListen','mcpListenChange','mcpStartEdits','mcpPrepare','mcpPrepareSaved','mcpProbe'].includes(msg.action)){
       const current=await transfer({action:'state'});
       if(['sending','receiving','testing'].includes(current.phase))
         return {seq:msg.seq,mcp:{phase:'error',message:'Сначала заверши передачу в редакторе.'}};
@@ -21,10 +22,11 @@ async function api(msg){
 }
 async function start(){
   const args=process.argv.slice(2);
-  if(args[0]==='--mcp'&&(args.length===1||(args.length===2&&args[1]==='--snapshot-only'))){
+  if(args[0]==='--mcp'&&args.slice(1).every(flag=>['--snapshot-only','--session-edits'].includes(flag))){
     if(process.platform!=='darwin')throw Error('Запусти MCP-сервер на Mac.');
-    return mcpServer.serveMcp({version:appVersion,tools:[...mcpTools.tools,...mcpTools.sessionTools],
-      call:mcpSession.createSessionClient(board,{store,snapshotOnly:args.length===2,...mcpMac.macServices()})});
+    return mcpServer.serveMcp({version:appVersion,tools:[...mcpTools.tools,...mcpTools.sessionTools,...mcpTools.changeTools],
+      call:mcpSession.createSessionClient(board,{store,snapshotOnly:args.includes('--snapshot-only'),
+        sessionEditsOnly:args.includes('--session-edits'),...mcpMac.macServices()})});
   }
   if (args.includes('--self-test')) {
     const test='// Пример обмена\nconst test = "Привет! 🍏";\n'.repeat(250);

@@ -1,0 +1,282 @@
+'use strict';
+// Local to the Ubuntu approval dialog. Only the result of apply() (no file
+// contents) may be acknowledged to the requester.
+const fs=require('node:fs/promises');
+const {O_WRONLY,O_CREAT,O_EXCL,O_NOFOLLOW,O_RDONLY,O_DIRECTORY}=require('node:fs').constants;
+const {type}=require('node:os');
+const {join}=require('node:path');
+const {randomUUID}=require('node:crypto');
+const {isDeepStrictEqual}=require('node:util');
+const {checkedRoot,relativeParts,isSource,sourceText,openEntry,readSource}=require('./project.cjs');
+
+const limit=96*1024;
+const unavailable='Путь недоступен. Выбери обычный исходный файл или папку внутри проекта.';
+const changed='После просмотра файл или папка изменились. Подготовь запрос заново.';
+const oversized='Размер файла до и после изменения не должен превышать 96 КиБ.';
+class ChangeError extends Error {}
+function check(ok,message=unavailable){if(!ok)throw new ChangeError(message)}
+
+function partsFor(path,directory=false){
+  const parts=relativeParts(path);
+  check(parts.length && (directory||isSource(parts.at(-1))));
+  return parts;
+}
+function textFor(text){
+  check(typeof text==='string');
+  check(Buffer.byteLength(text)<=limit,oversized);
+  check(sourceText(text.replaceAll('\r\n','\n')),'Недопустимое содержимое исходного файла.');
+  return text;
+}
+function replacement(before,oldText,newText){
+  check(textFor(oldText).length>0,'Нужен непустой фрагмент для замены.');
+  textFor(newText);
+  const pos=before.indexOf(oldText);
+  check(pos>=0 && before.indexOf(oldText,pos+1)<0,'Искомый фрагмент должен встречаться ровно один раз.');
+  check(oldText!==newText,'Новый фрагмент совпадает с исходным.');
+  // Slicing keeps $&, $1 and similar replacement characters literal.
+  return textFor(before.slice(0,pos)+newText+before.slice(pos+oldText.length));
+}
+async function absent(target){
+  try{await fs.lstat(target)}catch(e){if(e.code==='ENOENT')return;throw e}
+  throw new ChangeError('Имя уже занято. Перезапись запрещена.');
+}
+
+// Inodes cannot be recycled while their descriptors are held. Between the two
+// inspections also compare timestamps, which may change on link()/chmod().
+const same=(a,b)=>a.dev===b.dev && a.ino===b.ino;
+const version=({dev,ino,birthtimeNs,ctimeNs,mtimeNs,mode,nlink,size})=>
+  ({dev,ino,birthtimeNs,ctimeNs,mtimeNs,mode,nlink,size});
+const metadata=path=>fs.lstat(path,{bigint:true});
+const identity=stat=>[stat.dev,stat.ino,stat.birthtimeNs].join(':');
+
+async function projectIdentity(root){
+  try{
+    check(checkedRoot(root)===root);
+    const node=await openEntry(null,root);
+    try{
+      const id=identity(await node.fd.stat({bigint:true}));
+      check(identity(await metadata(root))===id,changed);
+      return id;
+    }finally{await node.fd.close()}
+  }catch{throw Error(unavailable)}
+}
+
+const trashName='.buffer512-trash';
+const backupError='Не удалось сохранить резервную копию. Проверь место и права на папку .buffer512-trash.';
+function checkPrivate(stat,directory){
+  check(stat.uid===BigInt(process.geteuid()) && (stat.mode&0o7777n)===(directory?0o700n:0o600n) &&
+    (directory?stat.isDirectory():stat.isFile()&&stat.nlink===1n),backupError);
+}
+
+// Keep every parent descriptor open through the operation. On Linux openEntry
+// uses O_PATH + O_NOFOLLOW and the paths below are /proc/self/fd/<dir>/<leaf>.
+// No selected descriptor needs to be kept alive while waiting for the user.
+async function inspect(folder,source,destination,directory,creating,rootId,visit){
+  const pins=[];
+  async function pin(parent,leaf,dir,privateCopy=false){
+    const entry=await openEntry(parent,leaf);
+    pins.push(entry);
+    check(entry.dir===dir);
+    const stat=await entry.fd.stat({bigint:true});
+    if(privateCopy)checkPrivate(stat,dir);
+    entry.privateCopy=privateCopy;
+    entry.version=version(stat);
+    return entry;
+  }
+  async function recheck(){
+    for(const entry of pins){
+      const live=await metadata(entry.absolute);
+      if(entry.privateCopy)checkPrivate(live,entry.dir);
+      // A staging file changes directory times but must never change identity.
+      check(entry.dir?same(live,entry.version):isDeepStrictEqual(version(live),entry.version),changed);
+    }
+  }
+  try{
+    const root=await pin(null,folder,true);
+    if(rootId!==undefined)check(identity(root.version)===rootId,changed);
+    async function locate(parts){
+      let parent=root;
+      for(const component of parts.slice(0,-1))parent=await pin(parent,component,true);
+      const leaf=parts.at(-1);
+      return {parent,leaf,path:join(parent.anchor,leaf)};
+    }
+    const target=await locate(source);
+    const dest=destination?await locate(destination):null;
+    let entry,before;
+    if(creating)await absent(target.path);
+    else{
+      entry=await pin(target.parent,target.leaf,directory);
+      if(directory){
+        const dir=await fs.opendir(entry.anchor);
+        try{check(!await dir.read(),'Удалить можно только пустую папку.')}
+        finally{await dir.close()}
+      }else{
+        check(entry.stat.size<=limit,oversized);
+        before=await readSource(entry,true);
+      }
+    }
+    if(dest)await absent(dest.path);
+    await recheck();
+    const snapshot={before,versions:pins.map(n=>n.version)};
+    return await visit({target,dest,entry,recheck,snapshot,root,pin});
+  }finally{await Promise.all(pins.map(node=>node.fd.close()))}
+}
+
+// Never prune existing backups. Each request can add one version of at most
+// 96 KiB, and the total number of versions is bounded even for empty sources.
+async function checkCapacity(trash,maximum){
+  let count=0;
+  for await(const entry of await fs.opendir(trash.anchor)){
+    check(!entry.isSymbolicLink(),backupError);
+    check(++count<=maximum,'В .buffer512-trash уже 256 копий. Освободи место на Ubuntu.');
+  }
+}
+
+// Keep the backup pinned alongside the approved source until the final
+// mutation. Every name below the unique version directory must be new.
+async function saveOriginal({root,pin,recheck,snapshot},parts){
+  const dirs=[root];
+  async function newDir(parent,name,reuse=false){
+    try{await fs.mkdir(join(parent.anchor,name),{mode:0o700})}
+    catch(e){if(!reuse||e.code!=='EEXIST')throw e}
+    const node=await pin(parent,name,true,true);
+    dirs.push(node);
+    return node;
+  }
+  try{
+    const trash=await newDir(root,trashName,true);
+    await checkCapacity(trash,255);
+    const stamp=new Date().toISOString().replaceAll(':','-')+'-'+randomUUID();
+    let parent=await newDir(trash,stamp);
+    await checkCapacity(trash,256);
+    for(const name of parts.slice(0,-1))parent=await newDir(parent,name);
+    const leaf=parts.at(-1),file=join(parent.anchor,leaf),pending=join(parent.anchor,'.pending');
+    await recheck();
+    // A short write or interrupted sync must not look like a completed copy.
+    const handle=await fs.open(pending,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0o600);
+    let original;
+    try{
+      original=await handle.stat({bigint:true});
+      checkPrivate(original,false);
+      await handle.writeFile(snapshot.before,'utf8');
+      await handle.sync();
+      const current=await metadata(pending);
+      checkPrivate(current,false);
+      check(same(original,current)&&current.size===BigInt(Buffer.byteLength(snapshot.before)),backupError);
+      await recheck();
+      await fs.link(pending,file);
+      await fs.unlink(pending);
+    }finally{await handle.close()}
+    const copy=await pin(parent,leaf,false,true);
+    check(same(original,copy.version) && copy.stat.size===Buffer.byteLength(snapshot.before) &&
+      await readSource(copy,true)===snapshot.before,backupError);
+    if(type()==='Linux')for(const dir of dirs.reverse()){
+      // O_PATH cannot be synced directly. Reopen through the pinned descriptor.
+      const fd=await fs.open(dir.anchor,O_RDONLY|O_DIRECTORY);
+      try{await fd.sync()}finally{await fd.close()}
+    }
+    await recheck();
+  }catch(e){
+    if(e instanceof ChangeError)throw e;
+    throw new ChangeError(backupError);
+  }
+}
+
+// link() refuses an existing destination, unlike rename(). Roll back the new
+// name only while it still identifies the approved inode.
+async function moveFile(source,dest,approved){
+  await fs.link(source,dest);
+  try{
+    const to=await metadata(dest),from=await metadata(source);
+    check(same(approved,to) && same(approved,from) && to.nlink===2n && from.nlink===2n &&
+      from.mtimeNs===approved.mtimeNs && from.size===approved.size,changed);
+    await fs.unlink(source);
+  }catch(error){
+    if(same(await metadata(dest),approved))await fs.unlink(dest);
+    throw error;
+  }
+}
+
+// Write and sync the complete contents before exposing the new name. Recheck
+// the approved source immediately before replacing it and never clobber a
+// concurrent creation. Failed staging leaves the original intact.
+async function writeFile({target,entry,recheck},text){
+  const temp=join(target.parent.anchor,'.b512-'+randomUUID());
+  const file=await fs.open(temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0o600);
+  let staged;
+  try{
+    staged=await file.stat({bigint:true});
+    await file.writeFile(text,'utf8');
+    if(entry)await file.chmod(entry.stat.mode&0o777);
+    await file.sync();
+    const current=await metadata(temp);
+    check(same(current,staged)&&current.nlink===1n,changed);
+    await recheck();
+    if(entry){
+      await fs.rename(temp,target.path);
+      staged=null;
+    }else await fs.link(temp,target.path);
+  }finally{
+    await file.close();
+    if(staged&&same(await metadata(temp),staged))await fs.unlink(temp);
+  }
+}
+
+function preview(name,path,newPath,before,after){
+  const block=(title,text)=>title+' · '+Buffer.byteLength(text)+' Б\n'+text;
+  switch(name){
+    case 'create_file':return 'Создать файл «'+path+'»\n\n'+block('Содержимое',after);
+    case 'edit_file':return 'Изменить файл «'+path+'»\n\n'+block('До',before)+'\n\n'+block('После',after);
+    case 'delete_file':return 'Удалить файл «'+path+'»\n\n'+block('Удаляемое содержимое',before);
+    case 'rename_file':return 'Переместить файл «'+path+'» в «'+newPath+'» без перезаписи.';
+    case 'create_directory':return 'Создать папку «'+path+'».';
+    case 'remove_directory':return 'Удалить пустую папку «'+path+'».';
+  }
+}
+
+async function prepareChange(root,name,args,options){
+  try{
+    const recoverable=options!==undefined;
+    const rootId=options?.rootId;
+    if(recoverable)check(options?.recoverable===true&&typeof rootId==='string'&&rootId.length>0,changed);
+    check(['create_file','edit_file','delete_file','rename_file','create_directory','remove_directory'].includes(name));
+    const {path,new_path:newPath,content,old_text:oldText,new_text:newText}=args;
+    const directory=name==='create_directory'||name==='remove_directory';
+    const creating=name==='create_file'||name==='create_directory';
+    const folder=checkedRoot(root);
+    check(folder===root);
+    const source=partsFor(path,directory),dest=name==='rename_file'?partsFor(newPath):null;
+    const inspectNow=visit=>inspect(folder,source,dest,directory,creating,rootId,visit);
+    const approved=await inspectNow(({snapshot})=>snapshot);
+    let after;
+    if(name==='create_file')after=textFor(content);
+    if(name==='edit_file')after=replacement(approved.before,oldText,newText);
+    let used=false;
+    async function apply(){
+      check(!used,'Этот запрос уже использован.');
+      used=true;
+      try{
+        await inspectNow(async context=>{
+          const {snapshot,target,entry,dest}=context;
+          check(isDeepStrictEqual(snapshot,approved),changed);
+          if(recoverable&&(name==='edit_file'||name==='delete_file'))await saveOriginal(context,source);
+          switch(name){
+            case 'create_file':case 'edit_file':await writeFile(context,after);break;
+            case 'delete_file':await fs.unlink(target.path);break;
+            case 'rename_file':await moveFile(target.path,dest.path,entry.version);break;
+            case 'create_directory':await fs.mkdir(target.path,{mode:0o700});break;
+            case 'remove_directory':await fs.rmdir(target.path);break;
+          }
+        });
+      }catch(e){
+        if(e instanceof ChangeError)throw e;
+        throw Error('Не удалось применить изменение. Проверь путь и права доступа, затем повтори просмотр.');
+      }
+    }
+    return Object.freeze({preview:preview(name,path,newPath,approved.before,after),apply});
+  }catch(e){
+    if(e instanceof ChangeError)throw e;
+    throw Error(unavailable);
+  }
+}
+module.exports={prepareChange,projectIdentity};

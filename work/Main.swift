@@ -70,7 +70,7 @@ private enum McpActivity {
         guard info.st_size <= limit, let data = try handle.read(upToCount: limit + 1), data.count <= limit
         else { throw CocoaError(.fileReadCorruptFile) }
         let items = try JSONDecoder().decode([Entry].self, from: data)
-        return items.suffix(100).reversed().compactMap { item -> [String: Any]? in
+        return items.suffix(100).compactMap { item -> [String: Any]? in
             guard ["running", "done", "cancelled", "error"].contains(item.status),
                   item.start > 0, item.start < 8640000000000000 else { return nil }
             let end: Any = item.end.map { NSNumber(value: $0) as Any } ?? NSNull()
@@ -544,7 +544,8 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--viewer-status"]) {
 // creating NSApplication so no second window opens and cancellation reaches Node.
 if CommandLine.arguments.dropFirst().first == "--mcp" {
     let flags: [String] = Array(CommandLine.arguments.dropFirst())
-    guard flags == ["--mcp"] || flags == ["--mcp", "--snapshot-only"] else { exit(64) }
+    guard flags.dropFirst().allSatisfy({ ["--snapshot-only", "--session-edits"].contains($0) }),
+          Set(flags).count == flags.count else { exit(64) }
     guard let executable = Bundle.main.executableURL,
           let script = Bundle.main.url(forResource: "clip512", withExtension: "cjs") else { exit(1) }
     // Keep the String and C-string types explicit for Xcode 16 as well as newer SDKs.

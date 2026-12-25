@@ -1,0 +1,287 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {join}=require('node:path');
+const {tmpdir}=require('node:os');
+const {randomBytes}=require('node:crypto');
+const {setTimeout:pause}=require('node:timers/promises');
+const {createActivity}=require('./mcp-activity.cjs');
+const {createSessionClient,createSessionGuest}=require('./mcp-session.cjs');
+const {createEditGuest}=require('./mcp-edits.cjs');
+const {prepareChange,projectIdentity}=require('./project-change.cjs');
+const {decode}=require('./protocol.cjs');
+
+const timing={poll:2,tick:4,retry:60,handshake:650,watchdog:1200,wait:2000,
+  finish:160,invite:250,invitePoll:8,total:3200,review:3500,editTTL:15000};
+const example={path:'main.c',content:'// REMOTE_BODY\nint oldValue;\n'};
+const original='// LOCAL_PREVIEW_ONLY\nint unchanged;\n';
+
+function fixture(t,opts={}) {
+  const temp=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'b512-edits-')));
+  const root=join(temp,'project'),path=join(root,example.path);
+  fs.mkdirSync(root);
+  const clip={text:'ordinary text'},writes={guest:[],a:[],b:[]};
+  const board=side=>({backend:'mock',
+    async read(){return clip.text},
+    async write(frame){writes[side].push(frame);clip.text=frame}
+  });
+  const control=new AbortController(), prepared=[],activities=[];
+  const options={version:'1.5.0',timing:{...timing,...opts.timing}};
+  const guestLog=createActivity();
+  const guest=(opts.direct?createEditGuest:createSessionGuest)(board('guest'),{...options,projectIdentity,activity:guestLog,
+    prepareChange:async(...values)=>{
+      prepared.push(values[1]);
+      return (opts.prepareChange??prepareChange)(...values);
+    }
+  });
+  function client(side){
+    const activity=createActivity();
+    activities.push(activity);
+    const invoke=createSessionClient(board(side),{...options,activity,sessionEditsOnly:true});
+    return (name,args={})=>invoke(name,args,control.signal);
+  }
+  const call=client('a');
+  let seq=0;
+  async function send(action='mcpState',text){
+    const reply=await guest.handle({seq:++seq,action,text});
+    return opts.direct?{...reply,log:guestLog.list()}:reply.mcp;
+  }
+  async function wait(phase){
+    const until=Date.now()+4500;
+    while(Date.now()<until){
+      const state=await send();
+      if(state.phase===phase)return state;
+      assert.notEqual(state.phase,'error',state.message);
+      await pause(5);
+    }
+    throw Error('timeout '+phase);
+  }
+  async function pair(){
+    assert.equal((await send('mcpStartEdits',root)).phase,'pairing');
+    const reply=await call('start_edit_session');
+    const state=await wait('confirmEdits');
+    const code=reply.match(/\b\d{8}\b/)?.[0];
+    assert.ok(code,'missing eight-digit comparison code');
+    assert.ok(state.request.includes(code));
+    assert.deepEqual(prepared,[]);
+    return code;
+  }
+  async function enable(){
+    await pair();
+    await send('mcpEnableEdits');
+    await wait('editing');
+    assert.equal(guest.busy(),true);
+  }
+  t.after(async()=>{
+    control.abort();
+    await send('mcpCancel');
+    fs.rmSync(temp,{force:true,recursive:true});
+    for(const frames of Object.values(writes)){
+      assert.ok(frames.every(frame=>Buffer.byteLength(frame)<=512),'oversized clipboard packet');
+    }
+    const logs=JSON.stringify([activities.map(a=>a.list()),(await send()).log]);
+    assert.ok(!logs.includes(root));
+    assert.doesNotMatch(logs,/REMOTE_BODY|LOCAL_PREVIEW_ONLY|PRIVATE_ERROR|oldValue|newValue/);
+  });
+  return {root,temp,path,clip,writes,guest,call,client,send,wait,pair,enable,prepared,control};
+}
+
+// Inspect real decoded acknowledgements instead of searching compressed packets.
+function payload(frames,tag){
+  const first=frames.find(s=>s.startsWith(tag+' S '));
+  assert.ok(first,'missing '+tag+' payload');
+  const [,,,count,bytes,sha]=first.split(' ');
+  const parts=[];
+  for(const frame of frames.filter(s=>s.startsWith(tag+' D '))){
+    const [,,,index,data]=frame.split(' ');
+    parts[Number(index)-1]=data;
+  }
+  assert.equal(parts.length,Number(count));
+  return JSON.parse(decode(parts,Number(bytes),sha));
+}
+
+async function change(f,name,args={},status='applied'){
+  const sent=f.writes.a.length,received=f.writes.guest.length;
+  if(status==='failed'){
+    await assert.rejects(f.call(name,args),e=>{
+      assert.doesNotMatch(e.message,/PRIVATE_ERROR|LOCAL_PREVIEW_ONLY|REMOTE_BODY/);
+      assert.ok(!e.message.includes(f.root));
+      return true;
+    });
+  }else{
+    const reply=await f.call(name,args);
+    assert.match(reply,status==='ended'?/завершена/:/применено/);
+    assert.doesNotMatch(reply,/REMOTE_BODY|LOCAL_PREVIEW_ONLY|PRIVATE_ERROR/);
+  }
+  const request=payload(f.writes.a.slice(sent),'W512');
+  assert.equal(request.name,name);
+  assert.deepEqual(request.args,args);
+  assert.ok(Number.isSafeInteger(request.n));
+  assert.ok(request.sig && request.nonce);
+  const receipt=payload(f.writes.guest.slice(received),'R512');
+  assert.deepEqual(receipt,{v:1,nonce:request.nonce,status});
+  return request;
+}
+
+test('pairing is not write permission. Only a local enable can start an editing session',async t=>{
+  const f=fixture(t);
+  await assert.rejects(f.call('create_file',example));
+  assert.equal(f.clip.text,'ordinary text');
+  const code=await f.pair();
+  for(const action of ['mcpShare','mcpApprove','mcpApplyChange']){
+    assert.equal((await f.send(action)).phase,'confirmEdits');
+  }
+  assert.ok((await f.send()).log.every(row=>!row.action.includes(code)));
+  await assert.rejects(f.call('create_file',example));
+  assert.deepEqual(f.prepared,[]);
+  assert.equal(fs.existsSync(f.path),false);
+  assert.equal((await f.send('mcpCancel')).phase,'idle');
+  assert.notEqual((await f.send('mcpEnableEdits')).phase,'editing');
+  assert.equal(f.guest.busy(),false);
+});
+
+test('one local approval permits six project operations with verified receipts and recoverable old contents',async t=>{
+  const f=fixture(t);
+  await f.enable();
+  const content=example.content+'// '+randomBytes(3200).toString('hex')+' Пример\n';
+  const after=content.replace('oldValue','newValue');
+  const file=join(f.root,'src','main.c'),moved=join(f.root,'src','renamed.c');
+  const actions=[
+    ['create_directory',{path:'src'}],
+    ['create_file',{path:'src/main.c',content}],
+    ['edit_file',{path:'src/main.c',old_text:'oldValue',new_text:'newValue'}],
+    ['rename_file',{path:'src/main.c',new_path:'src/renamed.c'}],
+    ['delete_file',{path:'src/renamed.c'}],
+    ['remove_directory',{path:'src'}]
+  ];
+  let last;
+  for(const [name,args] of actions){
+    const sent=f.writes.a.length;
+    const request=await change(f,name,args);
+    if(last){
+      assert.ok(request.n>last.n);
+      assert.notEqual(request.nonce,last.nonce);
+    }
+    last=request;
+    await f.wait('editing');
+    if(name==='create_directory')assert.ok(fs.statSync(join(f.root,'src')).isDirectory());
+    if(name==='create_file'){
+      assert.ok(f.writes.a.slice(sent).filter(s=>s.startsWith('W512 D ')).length>10);
+      assert.equal(fs.readFileSync(file,'utf8'),content);
+    }
+    if(name==='edit_file')assert.equal(fs.readFileSync(file,'utf8'),after);
+    if(name==='rename_file'){
+      assert.equal(fs.existsSync(file),false);
+      assert.equal(fs.readFileSync(moved,'utf8'),after);
+    }
+    if(name==='delete_file')assert.equal(fs.existsSync(moved),false);
+    if(name==='remove_directory')assert.equal(fs.existsSync(join(f.root,'src')),false);
+  }
+  assert.deepEqual(f.prepared,actions.map(([name])=>name));
+  const trash=join(f.root,'.buffer512-trash');
+  const backups=fs.readdirSync(trash,{recursive:true}).map(path=>join(trash,path))
+    .filter(path=>fs.lstatSync(path).isFile()).map(path=>fs.readFileSync(path,'utf8'));
+  assert.ok(backups.includes(content),'original source missing from trash');
+  assert.ok(backups.includes(after),'deleted source missing from trash');
+  await change(f,'end_edit_session',{},'ended');
+  await f.wait('done');
+  assert.equal(f.guest.busy(),false);
+  await assert.rejects(f.call('create_file',example));
+  assert.equal(fs.existsSync(f.path),false);
+});
+
+test('a different MCP client cannot inherit permission from an active session',async t=>{
+  const f=fixture(t);
+  await f.enable();
+  const other=f.client('b');
+  await assert.rejects(other('create_file',example));
+  assert.deepEqual(f.writes.b,[]);
+  assert.deepEqual(f.prepared,[]);
+  assert.equal(fs.existsSync(f.path),false);
+  await change(f,'create_file',example);
+  assert.equal(fs.readFileSync(f.path,'utf8'),example.content);
+});
+
+test('local revocation stops writes and blocks late confirmations',async t=>{
+  const f=fixture(t);
+  fs.writeFileSync(f.path,original);
+  await f.enable();
+  assert.equal((await f.send('mcpCancel')).phase,'idle');
+  assert.notEqual((await f.send('mcpEnableEdits')).phase,'editing');
+  await assert.rejects(f.call('delete_file',{path:example.path}));
+  assert.deepEqual(f.prepared,[]);
+  assert.equal(fs.readFileSync(f.path,'utf8'),original);
+});
+
+test('direct guest discards a prepared disk operation when revoked before commit',async t=>{
+  const ready=Promise.withResolvers(),resume=Promise.withResolvers();
+  const f=fixture(t,{direct:true,prepareChange:async(...args)=>{
+    const plan=await prepareChange(...args);
+    ready.resolve();
+    await resume.promise;
+    return plan;
+  }});
+  fs.writeFileSync(f.path,original);
+  await f.enable();
+  const task=assert.rejects(f.call('delete_file',{path:example.path}));
+  let cancel;
+  try{
+    await Promise.race([ready.promise,task.then(()=>assert.fail('disk operation not prepared'))]);
+    cancel=f.send('mcpCancel');
+  }finally{resume.resolve()}
+  assert.equal((await cancel).phase,'idle');
+  f.control.abort();
+  await task;
+  assert.equal(fs.readFileSync(f.path,'utf8'),original);
+  assert.deepEqual(fs.readdirSync(f.root),[example.path]);
+});
+
+test('direct guest discards an expired comparison code and ignores a late enable',async t=>{
+  const f=fixture(t,{direct:true,timing:{review:300}});
+  await f.pair();
+  await f.wait('error');
+  assert.equal(f.guest.busy(),false);
+  assert.notEqual((await f.send('mcpEnableEdits')).phase,'editing');
+  assert.deepEqual(f.prepared,[]);
+  assert.equal(fs.existsSync(f.path),false);
+});
+
+test('a short edit TTL expires the guest permission without requiring another command',async t=>{
+  const f=fixture(t,{timing:{editTTL:300}});
+  await f.enable();
+  await f.wait('error');
+  assert.equal(f.guest.busy(),false);
+  await assert.rejects(f.call('create_file',example));
+  assert.deepEqual(f.prepared,[]);
+  assert.equal(fs.existsSync(f.path),false);
+});
+
+test('session-only writes never fall back to a manual change invitation',async t=>{
+  const f=fixture(t);
+  await f.send('mcpListenChange',f.root);
+  await f.wait('waiting');
+  const invitation=f.clip.text;
+  await assert.rejects(f.call('create_file',example));
+  assert.equal(f.clip.text,invitation);
+  assert.deepEqual(f.prepared,[]);
+  assert.equal(fs.existsSync(f.path),false);
+});
+
+test('local preparation failures only return a fixed failure receipt and no source or local exception',async t=>{
+  const f=fixture(t,{prepareChange:async root=>{throw Error('PRIVATE_ERROR '+root+' '+original)}});
+  fs.writeFileSync(f.path,original);
+  await f.enable();
+  await change(f,'edit_file',{path:example.path,old_text:'unchanged',new_text:'newValue'},'failed');
+  assert.equal(fs.readFileSync(f.path,'utf8'),original);
+});
+
+test('replacing the selected directory after approval cannot redirect subsequent writes',async t=>{
+  const f=fixture(t);
+  await f.enable();
+  fs.renameSync(f.root,join(f.temp,'previous'));
+  fs.mkdirSync(f.root);
+  await assert.rejects(f.call('create_file',example));
+  assert.equal(fs.existsSync(f.path),false);
+  assert.equal(fs.existsSync(join(f.temp,'previous',example.path)),false);
+});

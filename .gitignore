@@ -1,4 +1,5 @@
 outputs/
+windows/node_modules/
 work/Clip512
 work/Буфер 512.app/
 work/Clip.iconset/

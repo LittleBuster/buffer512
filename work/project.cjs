@@ -65,7 +65,7 @@ function validate(name, args) {
 // pinned directory descriptors. O_PATH on Linux x86-64 lets us reject links and
 // devices before opening anything for reading. A missing procfs fails closed.
 const O_PATH = 0x200000;
-async function withEntry(parent, leaf, fn) {
+async function openEntry(parent, leaf) {
   const target = parent ? path.join(parent.anchor,leaf) : leaf;
   const absolute = parent ? path.join(parent.absolute,leaf) : leaf;
   const before = await fs.lstat(target);
@@ -80,11 +80,20 @@ async function withEntry(parent, leaf, fn) {
         (dir ? !stat.isDirectory() : !stat.isFile() || stat.nlink!==1)) throw Error(unavailable);
     const anchor = linux ? '/proc/self/fd/'+fd.fd : absolute;
     if ((linux ? await fs.readlink(anchor) : await fs.realpath(anchor)) !== absolute) throw Error(unavailable);
-    return await fn({stat, dir, anchor, absolute, fd});
-  } finally { await fd.close(); }
+    return {stat, dir, anchor, absolute, fd};
+  } catch (error) {
+    await fd.close();
+    throw error;
+  }
 }
 
-async function readSource(node) {
+async function withEntry(parent, leaf, fn) {
+  const entry=await openEntry(parent,leaf);
+  try { return await fn(entry); }
+  finally { await entry.fd.close(); }
+}
+
+async function readSource(node, exact=false) {
   const {stat, anchor} = node;
   const fd = linux ? await fs.open(anchor, O_RDONLY | O_NONBLOCK) : node.fd;
   try {
@@ -98,10 +107,11 @@ async function readSource(node) {
     if (after.dev!==stat.dev || after.ino!==stat.ino || after.nlink!==1 ||
         after.size!==stat.size || after.ctimeMs!==stat.ctimeMs) throw Error(unavailable);
     let text;
-    try { text = new TextDecoder('utf-8',{fatal:true}).decode(data).replaceAll('\r\n','\n'); }
+    try { text = new TextDecoder('utf-8',{fatal:true,ignoreBOM:exact}).decode(data); }
     catch { throw excludedFile; }
-    if (!sourceText(text)) throw excludedFile;
-    return text;
+    const normalized=text.replaceAll('\r\n','\n');
+    if (!sourceText(normalized)) throw excludedFile;
+    return exact ? text : normalized;
   } finally { if (linux) await fd.close(); }
 }
 
@@ -155,12 +165,17 @@ function makeQuery(name, args) {
   };
 }
 
-async function walkProject(root, {parts=[],listing=false,reading=false,snapshot=false,add}) {
+function checkedRoot(root) {
   if (typeof root!=='string' || !path.isAbsolute(root)) throw Error(unavailable);
   const folder = path.resolve(root);
   if (folder===homedir() || systemRoots.has(folder) ||
       systemTrees.some(base=>folder===base || folder.startsWith(base+'/')) ||
       folder.split('/').some(s=>s.startsWith('.')) || !allowed(path.basename(folder))) throw Error(unavailable);
+  return folder;
+}
+
+async function walkProject(root, {parts=[],listing=false,reading=false,snapshot=false,add}) {
+  const folder=checkedRoot(root);
   const until=performance.now()+4000;
   const oversized=Error('Размер файла превышает 1 МиБ.');
   let entries=4096, bytes=16*1024*1024, stopped=false, partial=false;
@@ -293,4 +308,5 @@ function querySnapshot(files,name,args={}) {
   if (!found) throw Error('Путь отсутствует в подборке.');
   return query.finish();
 }
-module.exports={queryProject,prepareSnapshot,validateSnapshot,querySnapshot};
+module.exports={queryProject,prepareSnapshot,validateSnapshot,querySnapshot,
+  checkedRoot,relativeParts,isSource,sourceText,openEntry,readSource};

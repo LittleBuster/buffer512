@@ -21,7 +21,7 @@ function decode(text,fields,max){
 
 // Q512 and P512 have the same header width as C512. Only the short start
 // frame carries the invitation ID. This is correlation, not authentication.
-function channel(board,tag,id,signal){
+function channel(board,tag,id,signal,ctx){
   const prefix=tag+' ';
   return {
     backend:board.backend,
@@ -41,6 +41,7 @@ function channel(board,tag,id,signal){
       signal.throwIfAborted();
       const line=prefix+frame.slice(5)+(frame.startsWith('C512 S ')?' '+id:'');
       if(Buffer.byteLength(line)>512)throw invalid();
+      if(tag==='W512'&&frame.startsWith('C512 A '))ctx.lastAck=line;
       await board.write(line);
     }
   };
@@ -49,14 +50,14 @@ function channel(board,tag,id,signal){
 async function exchange(ctx,tag,sendText){
   const {board,platform,signal,id,store,timing={},progress}=ctx;
   const sending=sendText!==undefined;
-  const transfer=createApp(channel(board,tag,id,signal),{
-    wait:({Q512:120000,H512:120000,J512:15000,K512:60000})[tag]??150000,handshake:15000,...timing,platform,
+  const transfer=createApp(channel(board,tag,id,signal,ctx),{
+    wait:({Q512:120000,H512:120000,J512:15000,K512:60000,W512:120000})[tag]??150000,handshake:15000,...timing,platform,
     store:store && {load(){
       const profile=structuredClone(store.load());
       if(profile)for(const d of [profile.up,profile.down])d.packet=Math.min(512,d.packet);
       return profile;
     }},
-    receiveLimit:tag==='Q512'?maxRequest:
+    receiveLimit:tag==='Q512'?maxRequest:tag==='W512'?65536:['E512','R512'].includes(tag)?512:
       (tag==='H512'||tag==='K512'||(tag==='J512'&&ctx.op==='check'))?512:200000
   });
   signal.throwIfAborted();
@@ -81,7 +82,7 @@ async function stop(ctx){
     try{
       const current=await ctx.board.read(512);
       if(current==='B512 READY '+ctx.id || (ctx.invitation && current===ctx.invitation) ||
-        (ctx.connected&&(ctx.op?/^[HJK]512 /:/^[QP]512 /).test(current)))
+        (ctx.connected&&(ctx.op==='change'?/^[WR]512 /:ctx.op?/^[HJK]512 /:/^[QP]512 /).test(current)))
         await ctx.board.write('B512 STOP '+ctx.id);
     }catch{}
   }

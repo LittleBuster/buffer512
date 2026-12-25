@@ -16,7 +16,7 @@ async function main(){
   const tmp=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'b512-mcp-')));
   const project=join(tmp,'project'),board=join(tmp,'board');
   const children=[],frames=[],failure=Promise.withResolvers();
-  let stopping=false,approved=false,progress=0;
+  let stopping=false,approved=false,changeDecision=false,progress=0;
   const deadline=setTimeout(()=>failure.reject(Error('MCP stdio test timed out')),35000);
 
   function clipboard({clipboard:op,id,text,limit}){
@@ -27,6 +27,7 @@ async function main(){
       assert.equal(op,'write');
       assert.ok(Buffer.byteLength(text)<=512,'oversized Ubuntu packet');
       assert.ok(approved||!text.startsWith('P512 '),'response sent before approval');
+      assert.ok(changeDecision||!text.startsWith('R512 '),'change status sent before local decision');
       frames.push(text);
       fs.writeFileSync(board+'.guest',text);
       fs.renameSync(board+'.guest',board);
@@ -112,8 +113,9 @@ async function main(){
     assert.equal(init.protocolVersion,'2025-11-25');
     mac('notifications/initialized');
     const {tools}=await mac('tools/list');
-    assert.deepEqual(tools.map(t=>t.name).sort(),['check_connection','close_project','find_symbol','grep','list_files',
-      'open_project','project_status','read_file']);
+    assert.deepEqual(tools.map(t=>t.name).sort(),['check_connection','close_project','create_directory','create_file',
+      'delete_file','edit_file','end_edit_session','find_symbol','grep','list_files','open_project','project_status','read_file',
+      'remove_directory','rename_file','start_edit_session']);
     assert.equal(fs.readFileSync(board,'utf8'),'');
     assert.equal((await guest('mcpListen',project)).phase,'waiting');
     const pending=mac('tools/call',{name:'read_file',arguments:{path,start_line:2,end_line:99},
@@ -163,13 +165,47 @@ async function main(){
     assert.match(await invoke('close_project'),/закрыт/);
     assert.equal(fs.readFileSync(board,'utf8'),last);
     assert.ok(frames.some(s=>s.startsWith('J512 D ')));
+
+    // Both changes use the same live pair of packaged processes but require
+    // separate one-shot invitations and decisions in the GTK protocol.
+    const created='example.c',target=join(project,created);
+    const content='// CHANGE_FIXTURE\n'+lines.slice(0,20).join('\n')+'\n';
+    assert.equal((await guest('mcpListenChange',project)).phase,'waiting');
+    const create=invoke('create_file',{path:created,content});
+    const creation=await waitFor('reviewChange');
+    assert.ok(creation.request.includes(created));
+    assert.ok(creation.preview.includes(content));
+    assert.equal(fs.existsSync(target),false);
+    assert.equal((await guest('mcpApprove')).phase,'reviewChange');
+    assert.equal(fs.existsSync(target),false);
+    changeDecision=true;
+    await guest('mcpApplyChange');
+    const [applied]=await Promise.all([create,waitFor('done')]);
+    assert.match(applied,/применено/);
+    assert.doesNotMatch(applied,/CHANGE_FIXTURE/);
+    assert.equal(fs.readFileSync(target,'utf8'),content);
+    changeDecision=false;
+    assert.equal((await guest('mcpListenChange',project)).phase,'waiting');
+    const remove=mac('tools/call',{name:'delete_file',arguments:{path:created}});
+    assert.ok((await waitFor('reviewChange')).preview.includes(content));
+    changeDecision=true;
+    await guest('mcpDecline');
+    const [denied,after]=await Promise.all([remove,waitFor('done')]);
+    assert.equal(denied.isError,true);
+    assert.match(denied.content[0].text,/отклонил/);
+    assert.doesNotMatch(JSON.stringify([denied,after.log]),/CHANGE_FIXTURE/);
+    assert.equal(after.preview,'');
+    assert.equal(fs.readFileSync(target,'utf8'),content);
+    assert.equal(new Set(frames.filter(s=>s.startsWith('B512 CHANGE '))).size,2);
+    assert.equal(new Set(frames.filter(s=>s.startsWith('R512 S '))).size,2);
     const sent=fs.readFileSync(board+'.sent','utf8').trimEnd().split('\n');
     assert.ok(sent.some(s=>s.startsWith('Q512 D ')));
+    assert.ok(new Set(sent.filter(s=>s.startsWith('W512 D '))).size>=3);
     assert.ok(sent.every(s=>Buffer.byteLength(s)<=512),'oversized Mac packet');
     stopping=true;
     for(const {child} of children)child.stdin.end();
     for(const {closed} of children)assert.equal(await closed,0);
-    console.log('MCP stdio → GTK → preview → approval → probe → project → local queries → log OK,',
+    console.log('MCP stdio → GTK → preview → approval → probe → project → local queries → log → create → decline OK,',
       Buffer.byteLength(expected),'bytes in',packets.size,'distinct data packets ≤512 bytes');
   }
   try{

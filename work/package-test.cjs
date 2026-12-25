@@ -1,12 +1,25 @@
 const fs=require('node:fs'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process'),assert=require('node:assert/strict');
 const {setTimeout: wait}=require('node:timers/promises');
 const work=__dirname;
+const arch=process.env.MAC_ARCH||execFileSync('uname',['-m'],{encoding:'utf8'}).trim();
+assert.ok(['arm64','x86_64'].includes(arch),'MAC_ARCH must be arm64 or x86_64');
 const temp=fs.mkdtempSync(path.join(work,'mock-board-'));
 process.on('exit',()=>fs.rmSync(temp,{force:true,recursive:true}));
 // Test the exact artifact downloaded by users, including executable bits and signature.
 const bundle=path.join(temp,'Буфер 512.app'),root=path.join(bundle,'Contents');
-execFileSync('ditto',['-x','-k',path.join(work,'../outputs/Clip512-macOS-arm64.zip'),temp]);
+execFileSync('ditto',['-x','-k',path.join(work,'../outputs/Clip512-macOS-'+arch+'.zip'),temp]);
 execFileSync('codesign',['--verify','--strict','--deep',bundle]);
+for(const name of ['Clip512','node']){
+  const file=path.join(root,'MacOS',name);
+  const slices=execFileSync('lipo',['-archs',file],{encoding:'utf8'}).trim().split(/\s+/);
+  assert.deepEqual(slices,[arch],name+' architecture must match the release ZIP');
+}
+// Rosetta can make a mixed bundle appear to work. Verify the actual runtime too.
+const runtime=execFileSync(path.join(root,'MacOS','node'),
+  ['-p','process.platform+":"+process.arch+":"+process.versions.node.split(".")[0]'],
+  {encoding:'utf8',env:{HOME:temp,PATH:temp}}).trim();
+assert.equal(runtime,'darwin:'+(arch==='x86_64'?'x64':'arm64')+':24');
+console.log('Packaged launcher and runtime OK',arch,runtime);
 const version=fs.readFileSync(path.join(work,'../VERSION'),'utf8').trim();
 const init={jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'packaging',version:'1'}}};
 const input=[init,{jsonrpc:'2.0',method:'notifications/initialized'},{jsonrpc:'2.0',id:2,method:'tools/list'}].map(m=>JSON.stringify(m)+'\n').join('');
@@ -14,16 +27,18 @@ const rpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp'],{input,encodi
 const [handshake,discovery]=rpc.trim().split('\n').map(s=>JSON.parse(s));
 assert.equal(handshake.result.serverInfo.version,version);
 assert.deepEqual(discovery.result.tools.map(t=>t.name),['list_files','read_file','grep','find_symbol',
-  'project_status','check_connection','open_project','close_project']);
+  'start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project',
+  'create_file','edit_file','rename_file','delete_file','create_directory','remove_directory']);
 const localRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only'],{input,encoding:'utf8',timeout:12000});
 assert.equal(localRpc,rpc);
+const editsRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only','--session-edits'],{input,encoding:'utf8',timeout:12000});
+assert.equal(editsRpc,rpc);
 const viewer=JSON.parse(execFileSync(path.join(root,'MacOS','Clip512'),['--viewer-status'],{encoding:'utf8',timeout:10000}));
 assert.ok(['detected','not_seen','unknown'].includes(viewer.viewer));
 execFileSync(process.execPath,[path.join(work,'../scripts/test-mcp-stdio.cjs'),
   path.join(root,'MacOS','node'),path.join(root,'Resources','clip512.cjs')],{stdio:'inherit',timeout:45000});
 assert.equal(execFileSync('plutil',['-extract','CFBundleShortVersionString','raw','-o','-',path.join(root,'Info.plist')],{encoding:'utf8'}).trim(),version);
 assert.ok(fs.statSync(path.join(root,'Resources','Licenses','Node.js.txt')).size>1000);
-assert.match(execFileSync(path.join(root,'MacOS','node'),['--version'],{encoding:'utf8',env:{HOME:temp,PATH:temp}}),/^v24\./);
 const board=path.join(temp,'board');
 fs.writeFileSync(board,'empty');
 const platformShim=path.join(temp,'simulate-linux.cjs');

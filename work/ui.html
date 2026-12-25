@@ -65,7 +65,7 @@ dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
 #mcpHelp h2{font-size:18px}
 #mcpHelp pre{color:var(--mint);background:var(--bg);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;font:13px/1.4 var(--mono);user-select:text;margin:10px 0;max-height:22vh;overflow:auto}
 #mcpHelp label{display:flex;align-items:center;gap:8px;font-weight:550;cursor:pointer;margin-bottom:4px}
-#mcpSnapshotOnly{accent-color:var(--mint);margin:0}
+#mcpSnapshotOnly,#mcpAutoEdit{accent-color:var(--mint);margin:0}
 #mcpHelp .row{justify-content:space-between}
 #mcpHelp p,#mcpHelp ol{margin:0 0 10px;color:#c5cdd7}
 #mcpHelp ol{padding-left:22px}
@@ -188,18 +188,18 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </div>
 <div id="testPanel" hidden>
 <div class="row"><h2>Проверка синхронизации</h2><small id="date"></small></div>
-<p>Открой «Тест буфера» на обоих компьютерах. На Mac нажми «Ждать тест», затем на Ubuntu — «Начать тест».</p>
+<p>Открой «Тест буфера» на обоих компьютерах. Здесь нажми «Ждать тест», затем на Ubuntu — «Начать тест».</p>
 <p class="note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg>Тест заменит содержимое обоих буферов пробным текстом. Код из редактора останется на месте.</p>
 <table aria-label="Размер текста и пакетов">
 <thead><tr><th scope="col">Направление</th><th scope="col">Максимум за тест</th><th scope="col" title="Включая заголовок и проверочную сумму">Лимит пакета</th></tr></thead>
 <tbody>
-<tr><th scope="row">Ubuntu → Mac</th><td id="upBytes">—</td><td id="upPacket">—</td></tr>
-<tr><th scope="row">Mac → Ubuntu</th><td id="downBytes">—</td><td id="downPacket">—</td></tr>
+<tr><th scope="row">Ubuntu → <span class="peer">Mac</span></th><td id="upBytes">—</td><td id="upPacket">—</td></tr>
+<tr><th scope="row"><span class="peer">Mac</span> → Ubuntu</th><td id="downBytes">—</td><td id="downPacket">—</td></tr>
 </tbody>
 </table>
 <div class="footnote" id="bounds">Проверим, сколько байтов доходит целиком за одно копирование, вплоть до 65 536 Б.</div>
 <dl id="metrics">
-<div><dt>Скорость Ubuntu → Mac</dt><dd id="rate">—</dd></div>
+<div><dt>Скорость приёма</dt><dd id="rate">—</dd></div>
 <div><dt title="В 95% замеров ответ пришёл за указанное время или быстрее">RTT · медиана / p95</dt><dd id="rtt">—</dd></div>
 <div><dt>Мин. интервал</dt><dd id="interval">—</dd></div>
 <div><dt>Повтор без ответа</dt><dd id="retry">—</dd></div>
@@ -213,7 +213,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </section>
 <section id="mcpPanel" aria-labelledby="mcpTab" hidden>
 <div class="bar">
-<div><h2>Журнал MCP</h2><p>Последние 100 действий Codex · время на Mac</p></div>
+<div><h2>Журнал MCP</h2><p>Последние 100 действий Codex · местное время · новые сверху</p></div>
 <button id="mcpButton" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m5 0h8M4 17h8m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Настройки и связь</button>
 </div>
 <div id="mcpList">
@@ -248,7 +248,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <div role="status" id="releaseStatus">Получаю информацию…</div>
 </div>
 <p id="releaseInstructions">Для доступа к приватным релизам нужен fine-grained token GitHub только для <code>LittleBuster/buffer512</code> с правом <code>Contents — Read-only</code>.</p>
-<p>Если запомнить токен в Связке ключей, приложение проверит обновления при запуске. Для передачи кода вход в GitHub не нужен.</p>
+<p>Если запомнить токен, приложение проверит обновления при запуске. Для передачи кода вход в GitHub не нужен.</p>
 <small id="releaseNotice" role="alert"></small>
 <div class="row actions">
 <button id="releaseLogout" class="slim" hidden>Выйти</button>
@@ -261,7 +261,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <dialog id="mcpHelp" aria-labelledby="mcpTitle">
 <div class="row"><h2 id="mcpTitle">Исходники Ubuntu в Codex</h2><button id="mcpDone" class="slim" autofocus>Закрыть</button></div>
 <div class="row"><b id="mcpViewer" role="status"></b><button id="mcpRefresh" class="slim">Обновить статус</button></div>
-<p class="footnote">Mac видит только запуск клиента. Чтобы проверить связь с «Буфером 512», нажми «Проверить связь» на Ubuntu и вызови <code>check_connection</code> в Codex. Успешная передача тоже подтверждает связь.</p>
+<p class="footnote">Статус клиента сам по себе не подтверждает связь. Чтобы проверить связь с «Буфером 512», нажми «Проверить связь» на Ubuntu и вызови <code>check_connection</code> в Codex. Успешная передача тоже подтверждает связь.</p>
 <details open>
 <summary>Сессия проекта</summary>
 <ol>
@@ -270,8 +270,14 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <li>Нажми <b>«Поделиться снимком»</b> и вызови <code>open_project</code> в Codex.</li>
 </ol>
 <p>Codex читает и ищет в этой копии без новых подтверждений на Ubuntu. Чтобы увидеть изменения, передай новый снимок.</p>
-<p>Снимок хранится в памяти MCP 30 минут. С опцией «Запомнить проект» он хранится на Mac в зашифрованном виде до удаления.</p>
+<p>Снимок хранится в памяти MCP 30 минут. С опцией «Запомнить проект» он хранится на этом компьютере в зашифрованном виде до удаления.</p>
 <p class="footnote"><code>project_status</code> покажет состояние сессии. <code>close_project</code> закроет её и удалит снимок.</p>
+</details>
+<details>
+<summary>Правки и удаление файлов</summary>
+<p>На Ubuntu выбери папку и нажми <b>«Сессия правок»</b>. Вызови <code>start_edit_session</code> в Codex, сравни код на обеих сторонах и один раз разреши изменения на Ubuntu.</p>
+<p>Пока открыта эта вкладка на Ubuntu, правки применяются сразу до 30 минут. Удалённые файлы и прежние версии хранятся в <code>.buffer512-trash</code>. Чтобы остановить доступ, нажми <b>«Завершить правки»</b> или вызови <code>end_edit_session</code>. Для чтения изменений передай новый снимок.</p>
+<p>Для одной операции с просмотром используй <b>«Принять правку»</b> вместо сессии, если отключён режим автоматических правок в настройках Codex.</p>
 </details>
 <details>
 <summary>Разовый запрос</summary>
@@ -280,8 +286,9 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <details>
 <summary>Настройка MCP в Codex</summary>
 <p>Добавь этот блок в <code>~/.codex/config.toml</code> и перезапусти Codex. Если раздел buffer512 уже есть, замени его вместе с подразделами.</p>
-<label><input id="mcpSnapshotOnly" type="checkbox" aria-describedby="mcpModeInfo">Только снимок · читать без запросов Codex</label>
-<p id="mcpModeInfo" class="footnote">В этом режиме чтение и поиск доступны только в одобренном снимке. Разовые запросы через буфер отключены. Приём снимка (<code>open_project</code>), проверка связи (<code>check_connection</code>) и удаление требуют подтверждения.</p>
+<label><input id="mcpSnapshotOnly" type="checkbox" aria-describedby="mcpModeInfo">Чтение только из снимка без запросов Codex</label>
+<label><input id="mcpAutoEdit" type="checkbox" aria-describedby="mcpModeInfo">Правки и удаление без запросов внутри разрешённой сессии</label>
+<p id="mcpModeInfo" class="footnote">Каждая отметка отключает соответствующий разовый режим. Для автоматических правок нужно один раз открыть сессию на Ubuntu и сверить код. Приём снимка и начало сессии требуют отдельного подтверждения.</p>
 <pre id="mcpConfig"></pre>
 <button id="mcpCopy" class="primary">Копировать настройки</button>
 </details>
@@ -289,7 +296,14 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <span id="mcpSaved" role="status"></span>
 <button class="slim" id="mcpForget" hidden>Удалить снимок</button>
 </div>
-<small>Передача через SPICE заменяет содержимое буфера. Окно на Mac можно закрыть.</small>
+<small>Передача через SPICE заменяет содержимое буфера. Это окно можно закрыть.</small>
+</dialog>
+<dialog id="winLogin" aria-labelledby="tokenHeading">
+<h2 id="tokenHeading">Вход в GitHub</h2>
+<p>Для проверки обновлений нужен fine-grained token с доступом на чтение к LittleBuster/buffer512.</p>
+<input id="winToken" type="password" maxlength="255" autocomplete="off" placeholder="github_pat_…" style="background:#101317;color:inherit;border:1px solid #49515b;border-radius:8px;width:100%;padding:12px;margin-bottom:12px">
+<label><input id="winRemember" type="checkbox">Запомнить в этом профиле Windows</label>
+<div class="row actions"><div class="spacer"></div><button id="winCancel">Отмена</button><button id="winSubmit" class="primary">Войти</button></div>
 </dialog>
 <dialog id="guard" aria-labelledby="question">
 <h2 id="question"></h2>
@@ -297,6 +311,8 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </dialog>
 <script>
 'use strict';
+const windows=!!window.clip512;
+if(windows)document.querySelectorAll('.peer').forEach(span=>span.textContent='Windows');
 const $=id=>document.getElementById(id),edit=$('code'),all=(s,f)=>document.querySelectorAll(s).forEach(f);
 let raw='',state={},busy=false,waiting=false,online=false,seen=0,stamp=0,copyTimer,testing=false,profileKey='';
 function label(v){$('copyLabel').textContent=v}
@@ -335,6 +351,7 @@ function hint(){
 function switchTo(tab){
  testing=tab==='test';
  const mcp=tab==='mcp';
+ if(mcp)topLogId=undefined;
  $('exchange').hidden=$('exchangeActions').hidden=$('help').hidden=mcp;
  for(const name of ['editor','test','mcp']){
   $(name+'Panel').hidden=tab!==name;
@@ -374,7 +391,7 @@ function render(s){
  if(busy&&(!$('mcpPanel').hidden||testing!==(s.phase==='testing')))switchTo(s.phase==='testing'?'test':'editor');
  document.body.dataset.p=s.phase;
  document.body.toggleAttribute('data-busy',busy);
- $('host').textContent=s.platform==='darwin'?'macOS':s.backend==='missing'?'Ubuntu':'Ubuntu · '+(s.backend==='wayland'?'Wayland':'X11');
+ $('host').textContent=windows?'Windows':s.platform==='darwin'?'macOS':s.backend==='missing'?'Ubuntu':'Ubuntu · '+(s.backend==='wayland'?'Wayland':'X11');
  $('test').textContent=s.platform==='darwin'?'Ждать тест':'Начать тест';
  metrics(s);hint();
  all('.msg',e=>e.textContent=s.message||'Готов к обмену');
@@ -401,6 +418,10 @@ function request(action,data={}){
   // Native sheets wait for the user to enter a token or confirm deletion.
   const timer=action==='authorize'||action==='forgetProject'?null:setTimeout(()=>{callbacks.delete(seq);reject(Error('timeout'))},action==='updates'?15000:8500);
   callbacks.set(seq,s=>{clearTimeout(timer);resolve(s)});
+  if(windows){
+   window.clip512.request({seq,action,...data}).then(window.clipReply,()=>{clearTimeout(timer);callbacks.delete(seq);reject(Error('bridge'))});
+   return
+  }
   window.webkit.messageHandlers.clip.postMessage(JSON.stringify({seq,action,...data}))
  })
 }
@@ -432,29 +453,35 @@ function showRelease(reply){
  clearTimeout(releaseTimer);
  if(u.status==='checking')releaseTimer=setTimeout(()=>releaseRequest('updateState'),650)
 }
-async function releaseRequest(action){
+async function releaseRequest(action,data={}){
  if(releaseBusy)return;
  releaseBusy=true;
  if(action!=='updateState')$('releaseNotice').textContent='';
  if(action==='updates')$('releaseStatus').textContent='Проверяю GitHub Releases…';
  releaseControls();
- try{showRelease(await request(action))}
+ try{showRelease(await request(action,data))}
  catch{$('releaseNotice').textContent='Не удалось проверить версию. Попробуй ещё раз.'}
  finally{releaseBusy=false;releaseControls()}
 }
 $('updates').onclick=()=>{$('releaseDialog').showModal();releaseRequest('updateState')};
 const logTime=new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 const logLabels={running:'Работает',done:'Готово',error:'Ошибка',cancelled:'Отменено'};
-let logTimer,logVersion=0,logCache='';
+let logTimer,logVersion=0,logCache='',topLogId;
 function logDuration(t){
  if(t<1000)return t+' мс';
  if(t<60000)return num(Math.floor(t/100)/10)+' с';
  return Math.floor(t/60000)+' мин '+Math.floor(t/1000)%60+' с'
 }
+// The bridge returns insertion order. Reverse first so ties within one
+// millisecond also put the most recently inserted action at the top.
+function newestFirst(entries){
+ return entries.slice().reverse().sort((a,b)=>b.start-a.start)
+}
 function renderMcpLog(entries){
+ entries=newestFirst(entries);
  const now=Date.now(),rows=document.createDocumentFragment();
  let running=0;
- // The native bridge sends the newest action first. Keep text as data.
+
  for(const entry of entries){
   const {start,end,action,status}=entry;
   const line=document.createElement('tr');
@@ -471,7 +498,11 @@ function renderMcpLog(entries){
   cell(Number.isFinite(until)&&until>=start?logDuration(until-start):'—');
   rows.append(line)
  }
+ const first=entries[0]?.id;
+ const list=$('mcpList'),offset=list.scrollTop;
  $('mcpRows').replaceChildren(rows);
+ list.scrollTop=first===topLogId?offset:0;
+ topLogId=first;
  $('mcpTable').hidden=!entries.length;
  $('mcpEmpty').hidden=!!entries.length;
  $('mcpEmptyTitle').textContent='Пока нет действий';
@@ -509,7 +540,7 @@ function watchMcpLog(clear=false){
  refresh()
 }
 document.addEventListener('visibilitychange',()=>watchMcpLog());
-$('clearMcpLog').onclick=()=>guard('Очистить журнал MCP на этом Mac?','Очистить',()=>watchMcpLog(true));
+$('clearMcpLog').onclick=()=>guard('Очистить журнал MCP на этом компьютере?','Очистить',()=>watchMcpLog(true));
 all('#mcpHelp details',part=>part.ontoggle=()=>{
  if(part.open)all('#mcpHelp details',other=>{if(part!==other)other.open=false})
 });
@@ -517,22 +548,29 @@ function showMcpStorage({saved,forgotten,error}){
  $('mcpForget').hidden=saved!==true;
  $('mcpSaved').classList.toggle('error',!!error);
  $('mcpSaved').textContent=error?'Не удалось удалить снимок. Обнови статус.':
-  saved?'На Mac есть сохранённый снимок.':forgotten?'Сохранённый снимок удалён.':
-  saved===false?'На Mac нет сохранённого снимка.':'Не удалось проверить наличие снимка.'
+  saved?'Снимок сохранён.':forgotten?'Сохранённый снимок удалён.':
+  saved===false?'Нет сохранённого снимка.':'Не удалось проверить наличие снимка.'
 }
 function showMcpViewer(viewer){
  $('mcpViewer').classList.toggle('active',viewer==='detected');
- $('mcpViewer').textContent=viewer==='detected'?'Клиент SPICE запущен на Mac':
-  viewer==='not_seen'?'Mac не видит открытый клиент SPICE':'Статус клиента SPICE неизвестен'
+ $('mcpViewer').textContent=viewer==='detected'?'Клиент SPICE запущен':
+  viewer==='not_seen'?'Открытый клиент SPICE не найден':'Статус клиента SPICE неизвестен'
 }
 function lockMcp(lock){
  $('mcpRefresh').disabled=$('mcpForget').disabled=lock
 }
 function showMcpConfig(path){
  const restricted=$('mcpSnapshotOnly').checked;
- const args=restricted?'["--mcp", "--snapshot-only"]':'["--mcp"]';
+ const editSession=$('mcpAutoEdit').checked;
+ const flags=['--mcp'];
+ if(restricted)flags.push('--snapshot-only');
+ if(editSession)flags.push('--session-edits');
+ const args=JSON.stringify(flags);
  let text='[mcp_servers.buffer512]\ncommand = '+JSON.stringify(path)+'\nargs = '+args+'\ntool_timeout_sec = 240\ndefault_tools_approval_mode = "prompt"\n';
- if(restricted)for(const tool of ['read_file','list_files','grep','find_symbol']){
+ const permissions=[];
+ if(restricted)permissions.push('read_file','list_files','grep','find_symbol');
+ if(editSession)permissions.push('create_file','edit_file','rename_file','delete_file','create_directory','remove_directory');
+ for(const tool of permissions){
   text+='\n[mcp_servers.buffer512.tools.'+tool+']\napproval_mode = "approve"\n'
  }
  $('mcpConfig').textContent=text;
@@ -547,8 +585,8 @@ async function loadMcp(open){
   showMcpStorage({saved});
   if(!open)return;
   if(!path)throw Error();
-  $('mcpSnapshotOnly').checked=false;
-  $('mcpSnapshotOnly').onchange=()=>showMcpConfig(path);
+  $('mcpSnapshotOnly').checked=$('mcpAutoEdit').checked=false;
+  $('mcpSnapshotOnly').onchange=$('mcpAutoEdit').onchange=()=>showMcpConfig(path);
   showMcpConfig(path);
   $('mcpHelp').showModal()
  }catch{
@@ -573,7 +611,18 @@ $('mcpCopy').onclick=async()=>{
  }catch{$('mcpCopy').textContent='Выдели текст вручную'}
 };
 $('releaseClose').onclick=()=>$('releaseDialog').close();
-$('releaseAuth').onclick=()=>releaseRequest('authorize');
+$('releaseAuth').onclick=()=>{
+ if(!windows)return releaseRequest('authorize');
+ $('winRemember').checked=false;
+ $('winLogin').showModal();$('winToken').focus()
+};
+$('winLogin').onclose=()=>{$('winToken').value=''};
+$('winCancel').onclick=()=>$('winLogin').close();
+$('winSubmit').onclick=()=>{
+ const text=$('winToken').value.trim();
+ $('winToken').value='';$('winLogin').close();
+ releaseRequest('authorize',{text,remember:$('winRemember').checked})
+};
 $('releaseLogout').onclick=()=>releaseRequest('signout');
 $('releaseCheck').onclick=()=>releaseRequest('updates');
 $('releaseOpen').onclick=()=>releaseRequest('openRelease');

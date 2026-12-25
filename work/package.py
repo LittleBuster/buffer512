@@ -1,4 +1,4 @@
-"""Build and validate the arm64 app using the selected standalone Node distribution."""
+"""Build a single-architecture macOS app with its matching standalone Node distribution."""
 from pathlib import Path
 import os
 import plistlib
@@ -15,6 +15,9 @@ out = root / 'outputs'
 version = (root / 'VERSION').read_text().strip()
 if not re.fullmatch(r'\d+\.\d+\.\d+', version):
     raise SystemExit('Expected a three-part release number in VERSION')
+arch = sys.argv[2] if len(sys.argv) > 2 else os.getenv('MAC_ARCH') or os.uname().machine
+if arch not in ('arm64', 'x86_64'):
+    raise SystemExit('Expected arm64 or x86_64 for the macOS package')
 node = Path(sys.argv[1]).resolve(strict=True)
 license_file = node.parent.parent / 'LICENSE'
 if not license_file.is_file():
@@ -26,13 +29,15 @@ def run(*args):
 
 
 def minimum(binary):
-    run('lipo', binary, '-verify_arch', 'arm64')
-    loads = sp.check_output(['otool', '-arch', 'arm64', '-L', binary], text=True)
+    slices = sp.check_output(['lipo', '-archs', binary], text=True).split()
+    if slices != [arch]:
+        raise SystemExit(f'{binary.name} must be {arch}, found {" ".join(slices)}')
+    loads = sp.check_output(['otool', '-arch', arch, '-L', binary], text=True)
     for line in loads.splitlines()[1:]:
         dep = line.split(' (compatibility')[0].strip()
         if not dep.startswith(('/System/Library/', '/usr/lib/')):
             raise SystemExit(f'{binary.name} has an external dependency {dep}')
-    commands = sp.check_output(['otool', '-arch', 'arm64', '-l', binary], text=True)
+    commands = sp.check_output(['otool', '-arch', arch, '-l', binary], text=True)
     match = re.search(r'\bminos\s+([0-9.]+)', commands)
     if not match:
         raise SystemExit(f'Cannot determine deployment target for {binary.name}')
@@ -54,7 +59,7 @@ def write_icon(target):
 
 
 name = 'Буфер 512.app'
-archive = 'Clip512-macOS-arm64.zip'
+archive = f'Clip512-macOS-{arch}.zip'
 with tempfile.TemporaryDirectory(dir=work, prefix='mac-build-') as stage:
     bundle = Path(stage) / name
     contents = bundle / 'Contents'
@@ -68,7 +73,7 @@ with tempfile.TemporaryDirectory(dir=work, prefix='mac-build-') as stage:
     shutil.copy(node, binaries / 'node')
     shutil.copy(work / 'Clip512', binaries / 'Clip512')
     min_os = '.'.join(map(str, max(minimum(binaries / n) for n in ('node', 'Clip512'))))
-    print(f'Clip512 {version} · arm64 · macOS {min_os}+', flush=True)
+    print(f'Clip512 {version} · {arch} · macOS {min_os}+', flush=True)
     info = dict(CFBundleName='Буфер 512', CFBundleDisplayName='Буфер 512',
                 CFBundleDevelopmentRegion='ru', CFBundleExecutable='Clip512',
                 CFBundleIdentifier='local.clip512.desktop', CFBundleInfoDictionaryVersion='6.0',

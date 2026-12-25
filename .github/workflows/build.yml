@@ -4,22 +4,75 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      value: ${{ steps.plan.outputs.value }}
+      merged: ${{ steps.plan.outputs.merged }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.22.2'
+      - id: plan
+        name: Select one version for all platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          export AUTO_MERGE=false
+          build=true
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            if git tag --points-at HEAD | grep -Fxq "v$(cat VERSION)"; then
+              # An atomic branch + tag push has its own release run.
+              build=false
+            elif git rev-parse --verify -q HEAD^2 >/dev/null; then
+              AUTO_MERGE=true
+            else
+              # Squash and rebase merges have one parent. Ignore unmerged PRs.
+              AUTO_MERGE="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+                --jq 'any(.[]; .merged_at != null and .base.ref == "main")')"
+            fi
+          fi
+          version="$(node scripts/release-version.cjs)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "merged=$AUTO_MERGE" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Version $version, merged=$AUTO_MERGE, build=$build"
+
   build:
     name: Build ${{ matrix.target }}
+    needs: version
+    if: needs.version.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-22.04, target: ubuntu, artifact: Clip512-ubuntu-x86_64}
-          - {os: macos-15, target: macos, artifact: Clip512-macOS-arm64.zip}
+          - {os: ubuntu-22.04, target: ubuntu, arch: x64, artifact: Clip512-ubuntu-x86_64}
+          - {os: macos-15, target: mac-arm, arch: arm64, mac: arm64, artifact: Clip512-macOS-arm64.zip}
+          - {os: macos-15-intel, target: mac-intel, arch: x64, mac: x86_64, artifact: Clip512-macOS-x86_64.zip}
+          - {os: windows-2025, target: windows, arch: x64, artifact: Clip512-Windows-x86_64.zip}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.value }}
+      MAC_ARCH: ${{ matrix.mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,12 +80,12 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24.22.2'
-      - name: Confirm version
+          architecture: ${{ matrix.arch }}
+      - name: Set package version
         shell: bash
-        run: |
-          grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' VERSION
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$(cat VERSION)"; fi
+        run: printf '%s\n' "$RELEASE_VERSION" > VERSION
       - name: Unit and protocol tests
+        if: runner.os != 'Windows'
         run: scripts/test.sh
       - name: Compile GTK and run tests in a private virtual display
         if: runner.os == 'Linux'
@@ -46,6 +99,15 @@ jobs:
         run: |
           scripts/build-mac.sh
           node work/package-test.cjs
+      - name: Windows protocol and storage tests
+        if: runner.os == 'Windows'
+        run: node --test work/ui-log-test.cjs work/windows-services-test.cjs work/mcp-server-test.cjs work/mcp-session-test.cjs work/updates-test.cjs work/release-version-test.cjs
+      - name: Install pinned packaging tools
+        if: runner.os == 'Windows'
+        run: npm ci --prefix windows --ignore-scripts --no-audit --no-fund
+      - name: Build and run unpacked Windows application
+        if: runner.os == 'Windows'
+        run: node scripts/build-windows.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
@@ -56,7 +118,7 @@ jobs:
 
   compatibility:
     name: Run Ubuntu binary on 24.04
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -67,28 +129,62 @@ jobs:
         with:
           name: ubuntu
           path: outputs
-      - run: scripts/test-binary.sh
+      - name: Test release executable
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.value }}
+        run: |
+          printf '%s\n' "$RELEASE_VERSION" > VERSION
+          scripts/test-binary.sh
 
   release:
-    name: Publish version tag
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: compatibility
+    name: Publish verified packages
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && needs.version.outputs.merged == 'true'))
+    needs: [version, compatibility]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    concurrency: buffer512-release
     timeout-minutes: 8
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.value }}
+      GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: packages
           merge-multiple: true
-      - name: Publish both assets and checksums
+      - name: Verify the complete set of assets
         working-directory: packages
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha256sum Clip512-ubuntu-x86_64 Clip512-macOS-arm64.zip > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Буфер 512 · $GITHUB_REF_NAME" --notes 'На Mac с Apple Silicon распакуй ZIP и открой «Буфер 512.app». На Ubuntu Desktop x86-64 разреши запуск файла в свойствах или командой `chmod +x Clip512-ubuntu-x86_64`. Node.js 24 уже внутри. Во вкладке MCP появились журнал действий, проверка связи и сессия проекта. На Mac открой «Настройки и связь». На Ubuntu выбери папку, включи «Запомнить проект» и проверь снимок перед отправкой. В Codex вызови open_project. Обнови приложения на обеих машинах и перезапусти Codex. [Инструкция](https://github.com/LittleBuster/buffer512#readme).' \
-            Clip512-ubuntu-x86_64 Clip512-macOS-arm64.zip SHA256SUMS.txt
+          sha256sum Clip512-ubuntu-x86_64 Clip512-macOS-{arm64,x86_64}.zip Clip512-Windows-x86_64.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Record the tested version on main and tag it
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          tag="v$RELEASE_VERSION"
+          printf '%s\n' "$RELEASE_VERSION" > VERSION
+          git add VERSION
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            # A retry may resume after a successful push and a failed upload.
+            test "$(git write-tree)" = "$(git rev-parse "$tag^{tree}")"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git diff --cached --quiet; then git commit -m "Release $tag" -- VERSION; fi
+          git tag -a "$tag" -m "Буфер 512 · $tag"
+          # Atomically reject stale merges or conflicting tags. Never force-push.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag"
+      - name: Publish all four assets and checksums
+        working-directory: packages
+        run: |
+          set -euo pipefail
+          tag="v$RELEASE_VERSION"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Буфер 512 · $tag" --notes 'Выбери ZIP macOS arm64 для Apple Silicon или x86_64 для Intel. В Windows распакуй ZIP целиком и запусти Clip512.exe. В Ubuntu разреши выполнение файла Clip512-ubuntu-x86_64. Все сборки содержат среду выполнения. На Ubuntu выбери папку и нажми «Сессия правок». Сверь код из start_edit_session и разреши изменения на 30 минут. Удалённые файлы и предыдущие версии сохраняются в .buffer512-trash. Для одиночной операции с просмотром используй «Принять правку». [Инструкция](https://github.com/LittleBuster/buffer512#readme).' \
+            Clip512-ubuntu-x86_64 Clip512-macOS-{arm64,x86_64}.zip Clip512-Windows-x86_64.zip SHA256SUMS.txt
