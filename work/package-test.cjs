@@ -86,7 +86,16 @@ async function checkScopedServer(){
    console.log('Scoped MCP, native helper bridge and activity file OK');
  }finally{child.stdin.end()}
 }
-for(const [cmd,prog] of Object.entries({pbpaste:'/usr/bin/head -c 500 "$BOARD"',pbcopy:'/bin/cat > "$BOARD.tmp" && /bin/mv "$BOARD.tmp" "$BOARD"',xclip:'case "$*" in *-o) /bin/cat "$BOARD";; *) /bin/cat > "$BOARD.tmp" && /bin/mv "$BOARD.tmp" "$BOARD";; esac'})){
+// Record frames at write time. Sampling the clipboard between two state
+// requests can see the previous raw copy or miss a short-lived frame.
+const sizes=board+'.sizes';
+const writeBoard=`/bin/cat > "$BOARD.tmp.$$" || exit 1
+if [ -f "$BOARD.sizes" ]; then
+  /usr/bin/wc -c < "$BOARD.tmp.$$" >> "$BOARD.sizes" || exit 1
+fi
+/bin/mv "$BOARD.tmp.$$" "$BOARD"`;
+for(const [cmd,prog] of Object.entries({pbpaste:'/usr/bin/head -c 500 "$BOARD"',pbcopy:writeBoard,
+  xclip:'case "$*" in *-o) /bin/cat "$BOARD";; *) '+writeBoard+';; esac'})){
  fs.writeFileSync(path.join(temp,cmd),'#!/bin/sh\n'+prog+'\n',{mode:0o700});
 }
 function start(node, file, backend){
@@ -134,11 +143,11 @@ function start(node, file, backend){
    console.log('Packaged calibration using two independent processes',ma.profile);
    const sample=fs.readFileSync(path.join(work,'protocol.cjs'),'utf8')+'\u2028\u2029\r\n"Привет! 👋🏻"\t🌏\n</script>\n';
    for(const [sender,receiver,text] of [[b,a,sample],[a,b,'Принято!\n'+sample.slice(0,2000)]]){
+    fs.writeFileSync(sizes,'');
     assert.equal((await receiver.run('receive')).phase,'receiving');
     assert.equal((await sender.run('send',text)).phase,'sending');
     for(let i=0;i<200;i++){
      await wait(60);
-     assert.ok(fs.statSync(board).size<=(sender===a?4096:500));
      const result=await receiver.run('state');
      if(result.phase==='error')throw Error(result.message);
      if(result.phase==='done')break;
@@ -147,6 +156,11 @@ function start(node, file, backend){
     assert.equal(result.phase,'done');
     assert.equal(result.text,text);
     assert.equal((await sender.run('state')).phase,'done');
+    const written=fs.readFileSync(sizes,'utf8').trim().split(/\s+/).map(Number);
+    fs.unlinkSync(sizes);
+    const limit=sender===a?4096:500;
+    assert.ok(written.length>=2*result.total+3,'missing data, acknowledgements or handshake');
+    for(const bytes of written)assert.ok(bytes>0&&bytes<=limit,`frame of ${bytes} bytes exceeds ${limit}`);
     await receiver.run('copy',result.text);
     assert.equal(fs.readFileSync(board,'utf8'),text);
     console.log('Checked',Buffer.byteLength(text),'bytes in',result.total,'frames via mock board and two real Node processes');
