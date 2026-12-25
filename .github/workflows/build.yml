@@ -84,14 +84,17 @@ jobs:
       - name: Set package version
         shell: bash
         run: printf '%s\n' "$RELEASE_VERSION" > VERSION
+      - name: Install Linux test and packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libjson-c-dev xvfb xauth clangd clang-format
       - name: Unit and protocol tests
         if: runner.os != 'Windows'
         run: scripts/test.sh
       - name: Compile GTK and run tests in a private virtual display
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get -qq update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libjson-c-dev xvfb xauth
           scripts/build-linux.sh --test
           scripts/test-binary.sh
       - name: Build and verify signed Mac bundle
@@ -101,7 +104,7 @@ jobs:
           node work/package-test.cjs
       - name: Windows protocol and storage tests
         if: runner.os == 'Windows'
-        run: node --test work/mcp-tools-test.cjs work/c-outline-test.cjs work/ui-log-test.cjs work/windows-services-test.cjs work/mcp-server-test.cjs work/mcp-session-test.cjs work/updates-test.cjs work/release-version-test.cjs
+        run: node --test work/mcp-tools-test.cjs work/c-outline-test.cjs work/ui-log-test.cjs work/windows-services-test.cjs work/mcp-server-test.cjs work/mcp-session-test.cjs work/session-transfer-test.cjs work/updates-test.cjs work/release-version-test.cjs
       - name: Install pinned packaging tools
         if: runner.os == 'Windows'
         run: npm ci --prefix windows --ignore-scripts --no-audit --no-fund

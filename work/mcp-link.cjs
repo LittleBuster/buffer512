@@ -10,12 +10,13 @@ const maxText=32768;
 const maxRequest=4096;
 const invalid=()=>Error('Некорректное сообщение MCP. Начни новый запрос.');
 const active=['waiting','request','loading','preview','sending'];
-function decode(text,fields,max){
+function decode(text,fields,max,optional=[]){
   if(typeof text!=='string'||Buffer.byteLength(text)>max)throw invalid();
   let obj;
   try {obj=JSON.parse(text)}catch{throw invalid()}
   if(!obj||Object.getPrototypeOf(obj)!==Object.prototype||obj.v!==1||
-    Object.keys(obj).length!==fields.length+1||!fields.every(f=>Object.hasOwn(obj,f)))throw invalid();
+    Object.keys(obj).some(k=>k!=='v'&&!fields.includes(k)&&!optional.includes(k))||
+    !fields.every(f=>Object.hasOwn(obj,f)))throw invalid();
   return obj;
 }
 
@@ -43,6 +44,7 @@ function channel(board,tag,id,signal,ctx){
       if(Buffer.byteLength(line)>512)throw invalid();
       if(tag==='W512'&&frame.startsWith('C512 A '))ctx.lastAck=line;
       await board.write(line);
+      ctx.meter?.write(line);
     }
   };
 }

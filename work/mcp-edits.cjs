@@ -3,18 +3,17 @@
 // local root and a fresh public key. Reading a snapshot never creates a grant.
 const {randomBytes,generateKeyPairSync,createPublicKey,createHash,sign,verify}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
-const {isIndex,validateIndex}=require('./index-tools.cjs');
-const {isGit,gitReadOnly,validateGit}=require('./git-tools.cjs');
-const {validateChange}=require('./mcp-tools.cjs');
+const {hasResult,summaryFor,allowed}=require('./dev-tools.cjs');
+const {cacheKey,makeCache,createMeter,encodeResult,decodeResult}=require('./session-transfer.cjs');
+const {createOperations,operationError}=require('./session-operations.cjs');
 const {decode,exchange,stop}=require('./mcp-link.cjs');
 const nonce=()=>randomBytes(12).toString('base64url');
 const valid=s=>typeof s==='string'&&/^[-_A-Za-z0-9]{16}$/.test(s);
 const code=(id,key)=>String(createHash('sha256').update('B512 edits 1 '+id+' '+key)
   .digest().readUInt32BE(0)%100000000).padStart(8,'0');
-const message=(id,q)=>Buffer.from(JSON.stringify(['B512 edits 1',id,q.n,q.nonce,q.name,q.args]));
+const message=(id,q)=>Buffer.from(JSON.stringify(['B512 edits 1',id,q.n,q.nonce,q.name,q.args,...(q.base?[q.base]:[])]));
 const invalid=()=>Error('Подпись или номер правки не совпадает. Сессия закрыта.');
 const modes=new Map([['mcpEnableEdits','edits'],['mcpEnableIndex','index'],['mcpEnableBoth','both']]);
-const summaryFor=(name,args)=>isIndex(name)?validateIndex(name,args):isGit(name)?validateGit(name,args):validateChange(name,args);
 const startHint='На Ubuntu выбери папку и нажми «Сессия MCP», затем вызови start_edit_session.';
 const uncertain='Статус правки не получен. Проверь файл на Ubuntu перед повтором.';
 
@@ -39,12 +38,12 @@ function createEditClient(board,{store,timing={}}){
     const {publicKey,privateKey}=generateKeyPairSync('ed25519');
     const key=publicKey.export({format:'der',type:'spki'}).toString('base64url');
     await exchange({id,board,signal,timing,store,platform:'darwin'},'E512',JSON.stringify({v:1,key}));
-    grant={id,privateKey,n:0};
+    grant={id,privateKey,n:0,cache:makeCache(),meter:createMeter()};
     return 'Код сверки '+code(id,key)+'. Сравни его с Ubuntu, проверь папку, выбери режим и нажми «Разрешить». '+
-      'Операции выбранного режима разрешены до завершения сессии. Для работы с репозиторием включи Git на Ubuntu.';
+      'Операции выбранного режима разрешены до завершения сессии. С индексом вызови project_context для чтения памяти проекта.';
   }
   async function call(name,args,abort,report,event){
-    const ending=name==='end_edit_session',reading=isIndex(name)||isGit(name);
+    const ending=name==='end_edit_session',reading=hasResult(name);
     if(ending||name==='start_edit_session'){
       if(!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).length)
         throw Error('Команда не принимает параметры.');
@@ -52,12 +51,15 @@ function createEditClient(board,{store,timing={}}){
     }else event.rename('Сессия · '+summaryFor(name,args));
     const s=grant;
     if(!s)throw Error(startHint);
+    const key=cacheKey(name,args),previous=s.cache.get(key);
+    const before=name==='transfer_stats'?s.meter.snapshot():null;
     const q={v:1,n:s.n+1,nonce:nonce(),name,args};
+    if(previous)q.base=previous.digest;
     q.sig=sign(null,message(s.id,q),s.privateKey).toString('base64url');
     const data=JSON.stringify(q);
     if(Buffer.byteLength(data)>65536)throw Error('Размер запроса с параметрами больше 64 КиБ.');
     const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??230000)]);
-    const ctx={id:s.id,board,signal,timing:{wait:reading?190000:30000,...timing},store,platform:'darwin',op:'change',connected:true};
+    const ctx={id:s.id,board,signal,timing:{wait:reading?190000:30000,...timing},store,platform:'darwin',op:'change',connected:true,meter:s.meter};
     let sent=false,receipt;
     try{
       if((await board.read(512)).trim()==='B512 STOP '+s.id)throw Error('Сессия закрыта на Ubuntu.');
@@ -79,9 +81,19 @@ function createEditClient(board,{store,timing={}}){
     if(receipt.status==='denied')throw Error('Режим на Ubuntu не разрешает эту операцию. Проверь настройки сессии MCP.');
     if(reading){
       if(receipt.status==='failed')throw Error(receipt.result?.error||'Ошибка запроса. Проверь журнал Ubuntu.');
-      return JSON.stringify(receipt.result);
+      if(before){
+        const {frames,bytes,...counts}=before;
+        event.rename('Статистика MCP · ↑ '+bytes+' Б · ↓ '+receipt.result.bytes+' Б · кэш '+counts.cacheHits+' · дельты '+counts.deltas);
+        return JSON.stringify({toUbuntu:{frames,bytes},fromUbuntu:receipt.result,...counts,...s.cache.info()});
+      }
+      const result=decodeResult(previous,receipt.result);
+      if(receipt.result?._b512)event.rename((receipt.result._b512==='same'?'Из кэша · ':'Только изменения · ')+summaryFor(name,args));
+      s.cache.put(key,result);
+      s.meter.record(q,receipt,result);
+      return JSON.stringify(result);
     }
     if(receipt.status==='failed')throw Error('Изменение не выполнено. Проверь журнал и путь на Ubuntu.');
+    s.meter.record(q,receipt);
     return 'Изменение применено на Ubuntu. Для чтения изменений обнови снимок проекта.';
   }
   return {call,active:()=>!!grant,status:()=>grant?
@@ -89,7 +101,9 @@ function createEditClient(board,{store,timing={}}){
     'Ключа MCP нет.'};
 }
 
-function createEditGuest(board,{activity,store,prepareChange,projectIdentity,createIndex,runGit,timing={}}){
+function createEditGuest(board,options){
+  const {activity,store,prepareChange,projectIdentity,createIndex,timing={}}=options;
+  const execute=createOperations(options);
   let active,state;
   function set(phase,message,request=''){
     state={phase,message,request,preview:'',progress:0,...(phase==='editing'?{mode:active.mode,git:active.git}:{})};
@@ -135,39 +149,37 @@ function createEditGuest(board,{activity,store,prepareChange,projectIdentity,cre
     set('editing',prefix+'Ожидаю запросы Codex до завершения сессии.');
     ctx.event.finish();
     ctx.connected=true;
+    ctx.cache=makeCache();
+    ctx.meter=createMeter();
     let last=0;
     while(active===ctx){
-      const q=decode(await exchange(ctx,'W512'),['n','nonce','name','args','sig'],65536);
+      const {frames,bytes}=ctx.meter.snapshot();
+      const q=decode(await exchange(ctx,'W512'),['n','nonce','name','args','sig'],65536,['base']);
       if(ctx!==active)return;
+      if('base' in q&&(typeof q.base!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(q.base)))throw invalid();
       if(q.n!==last+1||!valid(q.nonce)||typeof q.sig!=='string'||!/^[-_A-Za-z0-9]{86}$/.test(q.sig)||
         !verify(null,message(ctx.id,q),ctx.publicKey,Buffer.from(q.sig,'base64url')))throw invalid();
       last=q.n;
       const ending=q.name==='end_edit_session';
       if(ending&&(!q.args||Object.keys(q.args).length))throw invalid();
-      const git=isGit(q.name),indexed=isIndex(q.name),reading=git||indexed;
+      const reading=hasResult(q.name);
       const summary=ending?'Завершение сессии MCP':summaryFor(q.name,q.args);
       ctx.event=activity.begin(summary);
       set('editing',prefix+summary);
       let status=ending?'ended':reading?'ok':'applied', result=null;
-      const allowed=git?ctx.git&&(gitReadOnly(q.name)||ctx.mode!=='index'):indexed?!!ctx.index:ctx.mode!=='index';
-      if(!ending&&!allowed){
+      if(!ending&&!allowed(ctx,q.name,q.args)){
         status='denied';
         ctx.event.finish('error');
         set('editing',prefix+'Запрос отклонён. Проверь выбранный режим.');
       }else if(!ending){
         try{
-          if(git){
-            if(!runGit||await projectIdentity(ctx.root)!==ctx.rootId)throw Error('Репозиторий недоступен.');
+          if(reading){
+            result=q.name==='transfer_stats'?{frames,bytes}:await execute(ctx,q.name,q.args);
             if(ctx!==active)return;
-            try{result=await runGit(ctx.root,q.name,q.args,{rootId:ctx.rootId,signal:ctx.signal})}
-            finally{
-              // Staging, committing and fetching leave the working tree alone.
-              // A failed rebase may already have written conflict markers.
-              if(ctx===active&&['git_switch','git_pull','git_rebase','git_rebase_continue','git_rebase_abort'].includes(q.name))
-                ctx.index?.invalidate();
-            }
-          }else if(indexed){
-            result=await ctx.index.query(q.name,q.args);
+            if(Buffer.byteLength(JSON.stringify(result))>32000)throw Error('Слишком большой ответ. Сузь запрос.');
+            const key=cacheKey(q.name,q.args),previous=ctx.cache.get(key);
+            ctx.cache.put(key,result);
+            result=encodeResult(previous,q.base,result);
           }else{
             const plan=await prepareChange(ctx.root,q.name,q.args,{recoverable:true,rootId:ctx.rootId});
             if(ctx!==active)return;
@@ -177,14 +189,12 @@ function createEditGuest(board,{activity,store,prepareChange,projectIdentity,cre
             if(ctx===active)ctx.index?.invalidate([q.args.path,q.args.new_path].filter(Boolean));
           }
           if(ctx!==active)return;
-          if(reading&&Buffer.byteLength(JSON.stringify(result))>32000)throw Error('Слишком большой ответ. Сузь запрос.');
           ctx.event.finish();
           set('editing',prefix+'Готово · '+summary);
         }catch(e){
           if(ctx!==active)return;
           status='failed';
-          if(reading)result={error:git&&e.constructor.name==='GitError'?e.message:
-            git?'Проверь репозиторий и журнал Ubuntu.':'Проверь индекс, путь к исходнику и журнал Ubuntu.'};
+          if(reading)result={error:operationError(q.name,e)};
           ctx.event.finish('error');
           set('editing',prefix+e.message);
         }

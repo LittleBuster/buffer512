@@ -28,9 +28,8 @@ const {createApp,encode,decode}=require('./protocol.cjs');
 const {makeStore}=require('./profile.cjs');
 const {createUpdates}=require('./updates.cjs');
 const {createSessionClient}=require('./mcp-session.cjs');
-const {tools,sessionTools,changeTools,sessionChanges}=require('./mcp-tools.cjs');
-const {gitTools}=require('./git-tools.cjs');
-const {indexTools}=require('./index-tools.cjs');
+const {sessionTools}=require('./mcp-tools.cjs');
+const {allTools:actions}=require('./dev-tools.cjs');
 const {serveMcp}=require('./mcp-server.cjs');
 const version=app.getVersion();
 const page=join(__dirname,'ui.html');
@@ -45,7 +44,6 @@ const board={
   async write(text){clipboard.writeText(text)}
 };
 let store,services;
-const actions=[...tools,...sessionTools,...changeTools,...indexTools,...sessionChanges,...gitTools];
 function hostText(s){return s.replace(/\bMac\b/g,'Windows')}
 async function server(){
   if(args.slice(1).some(flag=>!['--snapshot-only','--session-edits'].includes(flag)))return app.exit(64);
@@ -140,7 +138,7 @@ async function ui(){
   // profile. Do not copy data, open a release URL or query any real project.
   const sample='Тест 512\n'.repeat(400);
   const packet=encode(sample),parts=packet.start.split(' ');
-  if(decode(packet.chunks,+parts[4],parts[5])!==sample||actions.length!==50)throw Error('Core self-test failed');
+  if(decode(packet.chunks,+parts[4],parts[5])!==sample||new Set(actions.map(t=>t.name)).size!==84)throw Error('Core self-test failed');
   const ok=await web.executeJavaScript('('+async function(){
     const tab=document.getElementById('mcpTab');
     if(!window.clip512)throw Error('Missing preload bridge');

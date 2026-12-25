@@ -40,17 +40,23 @@ test('MCP is the initial tab',()=>{
 
 test('MCP defaults to all permissions and offers independent control of each group',async()=>{
   const {indexTools}=require('./index-tools.cjs');
+  const {analysisTools}=require('./analysis-tools.cjs');
+  const {editTools}=require('./edit-tools.cjs');
+  const {memoryTools,memoryReadOnly}=require('./memory-tools.cjs');
+  const {allTools}=require('./dev-tools.cjs');
   const {gitTools,gitReadOnly}=require('./git-tools.cjs');
   const {changeTools,sessionChanges,tools,sessionTools}=require('./mcp-tools.cjs');
   const groups={
-    mcpAutoSession:sessionTools,mcpSnapshotOnly:tools,mcpAutoIndex:indexTools,
-    mcpAutoEdit:[...changeTools,...sessionChanges],
+    mcpAutoSession:[...sessionTools,{name:'transfer_stats'}],mcpSnapshotOnly:tools,
+    mcpAutoIndex:[...indexTools,...analysisTools,...memoryTools.filter(t=>memoryReadOnly(t.name))],
+    mcpAutoEdit:[...changeTools,...sessionChanges,...editTools,...memoryTools.filter(t=>!memoryReadOnly(t.name))],
     mcpAutoGit:gitTools.filter(t=>gitReadOnly(t.name)),
     mcpAutoGitWrite:gitTools.filter(t=>!gitReadOnly(t.name))
   };
   const path='C:\\Программы\\Буфер 512.exe';
   const map={},lookup=id=>map[id]??={};
   const ids=Object.keys(groups);
+  assert.deepEqual([...Object.values(groups).flat().map(t=>t.name),'batch_query'].sort(),allTools.map(t=>t.name).sort());
   const fields=[...html.matchAll(/<input id="(mcp\w+)" type="checkbox"([^>]*)>/g)];
   assert.deepEqual(fields.map(m=>m[1]).sort(),[...ids].sort());
   for(const [,id,attrs] of fields)lookup(id).checked=/\bchecked\b/.test(attrs);
@@ -77,7 +83,9 @@ test('MCP defaults to all permissions and offers independent control of each gro
     const full=selected.length===ids.length;
     assert.ok(text.includes('default_tools_approval_mode = "'+(full?'approve':'prompt')+'"'));
     const approved=[...text.matchAll(/\[mcp_servers\.buffer512\.tools\.(\w+)\]\napproval_mode = "approve"/g)].map(m=>m[1]).sort();
-    const expected=full?[]:selected.flatMap(id=>groups[id].map(t=>t.name)).sort();
+    const expected=full?[]:selected.flatMap(id=>groups[id].map(t=>t.name));
+    if(!full&&selected.includes('mcpAutoIndex')&&selected.includes('mcpAutoGit'))expected.push('batch_query');
+    expected.sort();
     assert.deepEqual(approved,expected);
   }
   lookup('mcpAutoGitWrite').checked=false;

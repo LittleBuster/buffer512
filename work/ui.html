@@ -283,6 +283,13 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <p>Для одной операции с просмотром используй <b>«Принять правку»</b> вместо сессии, если отключён режим автоматических правок в настройках Codex.</p>
 </details>
 <details>
+<summary>Память проекта и работа с кодом</summary>
+<p>В новом чате попроси Codex вызвать <code>project_context</code>. Для каждого проекта Ubuntu хранит свои заметки в SQLite. Сохранить решение можно через <code>memory_save</code>, найти через <code>memory_search</code>. Заметки хранятся открытым текстом. Не добавляй в них ключи и пароли.</p>
+<p>Перед правкой нескольких файлов создай <code>checkpoint</code> с нужными путями. Для изменений доступны <code>multi_edit</code> и <code>apply_patch</code>. Сначала просмотри план переименования или отката. Для восстановления одного файла используй <code>restore_file</code>.</p>
+<p>Для определения типа и диагностики установи на Ubuntu <code>clangd</code>, для форматирования — <code>clang-format</code>. Остальные команды работают без них.</p>
+<p><code>batch_query</code> объединяет до восьми чтений. При повторном запросе кода Ubuntu проверяет его версию. Статистику сессии и экономию трафика покажет <code>transfer_stats</code>.</p>
+</details>
+<details>
 <summary>Разовый запрос</summary>
 <p>На Ubuntu открой <b>MCP → Выбрать папку → Принять запрос</b>. В Codex попроси найти символ, показать список файлов или прочитать строки. На Ubuntu проверь результат и подтверди передачу.</p>
 </details>
@@ -290,13 +297,13 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <summary>Настройка MCP в Codex</summary>
 <p>Добавь этот блок в <code>~/.codex/config.toml</code> и перезапусти Codex. Если раздел buffer512 уже есть, замени его вместе с подразделами.</p>
 <p><b>Без подтверждений в Codex</b></p>
-<label><input id="mcpAutoSession" type="checkbox" checked aria-describedby="mcpModeInfo">Проверка связи, управление сессией и снимком</label>
+<label><input id="mcpAutoSession" type="checkbox" checked aria-describedby="mcpModeInfo">Связь, сессия, снимок и статистика передачи</label>
 <label><input id="mcpSnapshotOnly" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение и поиск только в снимке</label>
-<label><input id="mcpAutoIndex" type="checkbox" checked aria-describedby="mcpModeInfo">Запросы к индексу и чтение кода на Ubuntu</label>
-<label><input id="mcpAutoEdit" type="checkbox" checked aria-describedby="mcpModeInfo">Правки и удаление файлов в разрешённой сессии</label>
+<label><input id="mcpAutoIndex" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение кода, анализ C/C++ и память проекта</label>
+<label><input id="mcpAutoEdit" type="checkbox" checked aria-describedby="mcpModeInfo">Правки, удаление, откат файлов и запись заметок</label>
 <label><input id="mcpAutoGit" type="checkbox" checked aria-describedby="mcpModeInfo">Просмотр статуса, истории и различий Git</label>
 <label><input id="mcpAutoGitWrite" type="checkbox" checked aria-describedby="mcpModeInfo">Изменения в Git, включая commit, amend, rebase и push</label>
-<p id="mcpModeInfo" class="footnote">Все отметки разрешают любые команды Buffer512 без запросов Codex. На Ubuntu нужно сверить код и разрешить доступ к папке. Сними отметки для операций, которые хочешь подтверждать в Codex.</p>
+<p id="mcpModeInfo" class="footnote">Все отметки разрешают любые команды Buffer512 без запросов Codex. Для пакетных запросов нужны обе отметки чтения кода и просмотра Git. На Ubuntu сверь код и разреши доступ к папке.</p>
 <pre id="mcpConfig"></pre>
 <button id="mcpCopy" class="primary">Копировать настройки</button>
 </details>
@@ -574,14 +581,19 @@ function lockMcp(lock){
  $('mcpRefresh').disabled=$('mcpForget').disabled=lock
 }
 const mcpPermissions={
- mcpAutoSession:['start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project'],
+ mcpAutoSession:['start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project','transfer_stats'],
  mcpSnapshotOnly:['read_file','list_files','grep','find_symbol'],
  mcpAutoIndex:['project_summary','project_tree','file_outline','get_function','get_struct',
-  'get_callers','get_callees','get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition'],
- mcpAutoEdit:['create_file','edit_file','rename_file','delete_file','create_directory','remove_directory','copy_file','append_file','edit_lines'],
- mcpAutoGit:['git_status','git_diff','git_log','git_branches','git_reflog','git_review'],
+  'get_callers','get_callees','get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
+  'get_macros','expand_macro','get_ifdefs','get_config','get_type','get_struct_usage','get_call_graph','get_include_tree',
+  'get_diagnostics','project_context','memory_search','memory_get'],
+ mcpAutoEdit:['create_file','edit_file','rename_file','delete_file','create_directory','remove_directory','copy_file','append_file','edit_lines',
+  'apply_patch','multi_edit','rename_symbol','format_code','restore_file','checkpoint','rollback','memory_save','memory_delete'],
+ mcpAutoGit:['git_status','git_diff','git_log','git_branches','git_reflog','git_review',
+  'git_blame','git_show','git_diff_branches','git_stash_list','git_tags'],
  mcpAutoGitWrite:['git_fetch','git_pull','git_push','git_stage','git_unstage','git_commit','git_switch',
-  'git_amend','git_rebase','git_rebase_continue','git_rebase_abort']
+  'git_amend','git_rebase','git_rebase_continue','git_rebase_abort','git_cherry_pick','git_cherry_pick_continue',
+  'git_cherry_pick_abort','git_stash','git_restore','git_tag_create']
 };
 function showMcpConfig(path){
  const groups=Object.keys(mcpPermissions);
@@ -592,7 +604,9 @@ function showMcpConfig(path){
  if($('mcpAutoEdit').checked)flags.push('--session-edits');
  let text='[mcp_servers.buffer512]\ncommand = '+JSON.stringify(path)+'\nargs = '+JSON.stringify(flags)+
   '\ntool_timeout_sec = 240\ndefault_tools_approval_mode = "'+(allSelected?'approve':'prompt')+'"\n';
- if(!allSelected)for(const tool of selected.flatMap(id=>mcpPermissions[id])){
+ const approved=selected.flatMap(id=>mcpPermissions[id]);
+ if($('mcpAutoIndex').checked&&$('mcpAutoGit').checked)approved.push('batch_query');
+ if(!allSelected)for(const tool of approved){
   text+='\n[mcp_servers.buffer512.tools.'+tool+']\napproval_mode = "approve"\n'
  }
  $('mcpConfig').textContent=text;

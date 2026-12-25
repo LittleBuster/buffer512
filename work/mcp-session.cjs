@@ -3,8 +3,7 @@ const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
 const {createGuest,createClient,exchange,stop,decode}=require('./mcp-link.cjs');
 const {validate,sessionTools,sessionChanges}=require('./mcp-tools.cjs');
-const {isGit}=require('./git-tools.cjs');
-const {isIndex}=require('./index-tools.cjs');
+const {hasResult}=require('./dev-tools.cjs');
 const {prepareSnapshot,validateSnapshot,querySnapshot}=require('./project.cjs');
 const {createActivity,describe}=require('./mcp-activity.cjs');
 const {createChangeGuest,sendChange,isChange}=require('./mcp-change.cjs');
@@ -225,7 +224,7 @@ function createSessionClient(board,options={}){
       abort.throwIfAborted();
       const sessionTool=sessionTools.some(t=>t.name===name);
       let result;
-      if(name==='start_edit_session'||name==='end_edit_session'||isIndex(name)||isGit(name)||sessionChanges.some(t=>t.name===name)||
+      if(name==='start_edit_session'||name==='end_edit_session'||hasResult(name)||sessionChanges.some(t=>t.name===name)||
           (isChange(name)&&(edits.active()||options.sessionEditsOnly))){
         result=await edits.call(name,args,abort,report,event);
       }else if(isChange(name)){

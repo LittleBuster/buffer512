@@ -10,6 +10,8 @@ const {openEntry,readSource,relativeParts,isSource}=require('./project.cjs');
 const {projectIdentity}=require('./project-change.cjs');
 const {parseSource}=require('./c-outline.cjs');
 const {validateIndex}=require('./index-tools.cjs');
+const {isAnalysis,validateAnalysis}=require('./analysis-tools.cjs');
+const {analyze}=require('./analysis.cjs');
 const digest=text=>createHash('sha256').update(text).digest('hex');
 const maxFile=1024*1024, maxReply=24000;
 const size=value=>Buffer.byteLength(JSON.stringify(value));
@@ -316,7 +318,9 @@ function createIndex(root,{rootId,signal,home=homedir()}){
   }
   let refreshPending=false;
   async function query(name,args={}){
-    validateIndex(name,args);
+    const analysis=isAnalysis(name);
+    if(analysis)validateAnalysis(name,args);
+    else validateIndex(name,args);
     await checkRoot();
     const refresh=(name==='get_changes'&&!args.offset)||(name==='project_summary'&&args.refresh);
     if(refresh&&!refreshPending){
@@ -331,7 +335,8 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     check();
     refreshPending=false;
     if(failed||!db)throw Error(unavailable);
-    const result=await answer(name,args);
+    const result=analysis?await analyze({db,check,page,signal,
+      file:path=>currentFile(root,path),directory:(path,fn)=>withPath(root,path,fn)},name,args):await answer(name,args);
     await checkRoot();
     return {revision,...result};
   }

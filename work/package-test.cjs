@@ -31,7 +31,9 @@ assert.deepEqual(discovery.result.tools.map(t=>t.name),['list_files','read_file'
   'create_file','edit_file','rename_file','delete_file','create_directory','remove_directory',
   'project_summary','project_tree','file_outline','get_function','get_struct','get_callers','get_callees',
   'get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
-  'copy_file','append_file','edit_lines',...require('./git-tools.cjs').gitTools.map(t=>t.name)]);
+  'copy_file','append_file','edit_lines',...require('./git-tools.cjs').gitTools.map(t=>t.name),
+  ...require('./dev-tools.cjs').extraTools.map(t=>t.name)]);
+assert.equal(new Set(discovery.result.tools.map(t=>t.name)).size,84);
 const localRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only'],{input,encoding:'utf8',timeout:12000});
 assert.equal(localRpc,rpc);
 const editsRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only','--session-edits'],{input,encoding:'utf8',timeout:12000});
@@ -39,7 +41,7 @@ assert.equal(editsRpc,rpc);
 const viewer=JSON.parse(execFileSync(path.join(root,'MacOS','Clip512'),['--viewer-status'],{encoding:'utf8',timeout:10000}));
 assert.ok(['detected','not_seen','unknown'].includes(viewer.viewer));
 execFileSync(process.execPath,[path.join(work,'../scripts/test-mcp-stdio.cjs'),
-  path.join(root,'MacOS','node'),path.join(root,'Resources','clip512.cjs')],{stdio:'inherit',timeout:45000});
+  path.join(root,'MacOS','node'),path.join(root,'Resources','clip512.cjs')],{stdio:'inherit',timeout:115000});
 assert.equal(execFileSync('plutil',['-extract','CFBundleShortVersionString','raw','-o','-',path.join(root,'Info.plist')],{encoding:'utf8'}).trim(),version);
 assert.ok(fs.statSync(path.join(root,'Resources','Licenses','Node.js.txt')).size>1000);
 const board=path.join(temp,'board');

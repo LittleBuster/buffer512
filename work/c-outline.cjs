@@ -34,7 +34,7 @@ function signature(tokens,start,stop){
   return text.slice(0,240);
 }
 
-function lex(source,out){
+function lex(source,out,onIdentifier){
   // Keep each directive outside the C token stream, including continued
   // macros whose replacement text may contain unbalanced braces.
   const re=/[ \t\f\v]+|\\\n|\n|\/\*[\s\S]*?(?:\*\/|$)|\/\/(?:\\\n|[^\n])*|(?:u8?|U|L)?R"([^\s()\\]{0,16})\(|(?:u8?|U|L)?"(?:\\[\s\S]|[^"\\\n])*"?|(?:u8?|U|L)?'(?:\\[\s\S]|[^'\\\n])*'?|[a-zA-Z_$][\w$]*|(?:\d|\.\d)[\w.$']*|./g;
@@ -104,6 +104,9 @@ function lex(source,out){
     }
     const token={value,line:at,space:match.index!==previousEnd,close:-1};
     previousEnd=re.lastIndex;
+    if(onIdentifier&&!header&&identifier.test(value)&&!keywords.has(value)&&
+       (!directive||(directive.length>=2&&!['include','include_next','import','pragma','line','error','warning'].includes(directive[1].value))))
+      onIdentifier(value,at,match.index);
     if(directive){
       if(header)token.header=true;
       if(directive.length>=2&&directive[1].value!=='include')reference(value);
@@ -234,4 +237,20 @@ function parseSource(source){
   return out;
 }
 
-module.exports={parseSource};
+// Keep exact offsets into the original UTF-16 string, even with CRLF, so
+// callers can rewrite identifier tokens without touching literals or trivia.
+function identifierTokens(source){
+  if(typeof source!=='string'||source.length>1048576||Buffer.byteLength(source)>1048576)oversized();
+  const result=[],normalized=source.replaceAll('\r\n','\n');
+  let extra=0,next=source.indexOf('\r\n');
+  lex(normalized,{symbols:[],includes:[],references:[]},(value,line,index)=>{
+    while(next!==-1&&next<index+extra){extra++;next=source.indexOf('\r\n',next+2)}
+    const position=index+extra;
+    if(/[\p{ID_Continue}$]$/u.test(source.slice(Math.max(0,position-2),position))||
+       /^[\p{ID_Continue}$]/u.test(source.slice(position+value.length,position+value.length+2)))return;
+    result.push({value,line,position});
+  });
+  return result;
+}
+
+module.exports={parseSource,identifierTokens};

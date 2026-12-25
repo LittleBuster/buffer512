@@ -4,7 +4,8 @@
 const fs=require('node:fs/promises');
 const {join}=require('node:path');
 const {spawn}=require('node:child_process');
-const {projectIdentity}=require('./project-change.cjs');
+const {isDeepStrictEqual}=require('node:util');
+const {projectIdentity,readEditState,applyEditBatch,ChangeError}=require('./project-change.cjs');
 const {relativeParts,isSource,sourceText,openEntry,readSource}=require('./project.cjs');
 const {validateGit}=require('./git-tools.cjs');
 
@@ -15,6 +16,7 @@ const unsafe='Операция недоступна с текущими наст
 const restricted='Доступны только обычные файлы исходников без секретов и скрытых путей.';
 const oversized='Слишком большой объём данных Git. Уточни путь или проверь репозиторий на Ubuntu.';
 const conflict='Rebase остановлен. Проверь конфликтующие файлы через git_status, подготовь исправления и вызови git_rebase_continue или git_rebase_abort.';
+const pickConflict='Перенос коммита остановлен. Проверь git_review, подготовь исправления и вызови git_cherry_pick_continue или git_cherry_pick_abort.';
 const noBranch='Нужна активная локальная ветка.';
 const remoteError='Проверь SSH-доступ к origin, известные ключи хостов и состояние ветки на Ubuntu.';
 const maxOutput=15*1024;
@@ -312,10 +314,12 @@ async function review(git,folder,state){
 }
 
 const statusArgs=['status','--porcelain=v1','--no-renames','--ignore-submodules=all','-z'];
+const recoveryDirs=['.buffer512-trash','.buffer512-checkpoints'];
 async function clean(git){
   const entries=fields(await git([...statusArgs,'--untracked-files=normal']));
-  check(entries.every(line=>line==='?? .buffer512-trash/'),'Нужна чистая рабочая копия без неподготовленных файлов.');
-  check(!(await git(['ls-files','-z','--','.buffer512-trash'])),restricted);
+  check(entries.every(line=>recoveryDirs.some(dir=>line==='?? '+dir+'/')),
+    'Нужна чистая рабочая копия без неподготовленных файлов.');
+  check(!(await git(['ls-files','-z','--',...recoveryDirs])),restricted);
 }
 async function branchName(git){
   const full=(await git(['symbolic-ref','-q','HEAD'],{message:noBranch})).trim();
@@ -330,8 +334,200 @@ function ref(name){
 async function resolve(git,branch){
   const id=(await git(['rev-parse','--verify',ref(branch)+'^{commit}'],{message:'Ветка не найдена.'})).trim();
   check(oid.test(id));
-  check(!(await git(['ls-tree','-z',id,'--','.buffer512-trash'])),restricted);
+  check(!(await git(['ls-tree','-z',id,'--',...recoveryDirs])),restricted);
   return id;
+}
+
+// No free-form revision expressions cross the MCP boundary. Resolve a short
+// hash once and give subsequent commands the immutable full commit ID.
+async function commitId(git,commit='HEAD'){
+  const message='Коммит не найден или хеш неоднозначен.';
+  const id=(await git(['rev-parse','--verify',commit+'^{commit}'],{message})).trim();
+  check(oid.test(id)&&(commit==='HEAD'||id.startsWith(commit.toLowerCase())),message);
+  return id;
+}
+async function parents(git,id){
+  const [head,...ids]=(await git(['rev-list','--parents','-n1',id,'--'])).trim().split(' ');
+  check(head===id&&ids.every(p=>oid.test(p)));
+  return ids;
+}
+async function treeFiles(git,paths,commit){
+  const files=new Map();
+  const rows=fields(await git([...(commit?['ls-tree','-z',commit]:['ls-files','--stage','-z']),'--',...paths]));
+  for(const entry of rows){
+    const [meta,path]=entry.split('\t');
+    const [mode,object,stage]=meta.split(' ');
+    const hash=commit?stage:object;
+    check(paths.includes(path)&&!files.has(path)&&/^100(?:644|755)$/.test(mode)&&
+      oid.test(hash)&&(commit?object==='blob':stage==='0'),restricted);
+    files.set(path,{mode,hash});
+  }
+  check(files.size===paths.length,'Один из исходников отсутствует в выбранной версии.');
+  return files;
+}
+const historyArgs=(from,to)=>['diff-tree','--root','-r','--no-commit-id','--no-ext-diff','--no-textconv',
+  '--no-renames','--no-color','--ignore-submodules=none','--submodule=short',...(from?[from]:[]),to];
+async function historicalRows(git,from,to,path){
+  return rawChanges(await git([...historyArgs(from,to),'--raw','--no-abbrev','-z','--',...(path?[path]:[])]));
+}
+async function historicalDiff(git,from,to,path){
+  const rows=await historicalRows(git,from,to,path);
+  const files=rows.filter(row=>row.allowed&&(!path||path===row.path));
+  // A directory can turn into an ordinary file of the same name. Filtering
+  // on the name alone would also include its former (possibly hidden) children.
+  const selected=files.slice(0,100).filter(row=>!rows.some(r=>r.path.startsWith(row.path+'/')));
+  if(!selected.length)return rows.length?'Нет доступных изменений.':'Нет изменений.';
+  const notice=selected.length<rows.length?'Показана только часть изменений доступных исходников.\n':'';
+  return notice+await git([...historyArgs(from,to),'--patch','--',...selected.map(r=>r.path)],
+    {max:65536,partial:true});
+}
+async function showCommit(git,args){
+  const id=await commitId(git,args.commit);
+  const [base]=await parents(git,id);
+  const info=await git(['show','--no-patch','--no-notes','--format=%H %as %an%n%B',id,'--'],
+    {max:65536,partial:true});
+  return info.trimEnd()+'\n'+await historicalDiff(git,base,id,args.path);
+}
+async function blame(git,args){
+  const id=await commitId(git,args.commit),start=args.start_line??1;
+  const file=(await treeFiles(git,[args.path],id)).get(args.path);
+  await stagedFiles(git,[{...file,allowed:true}]);
+  const data=await git(['blame','--no-textconv','--line-porcelain','-L',start+','+(args.end_line??start+99),id,'--',args.path],
+    {message:'Проверь путь и диапазон строк для git_blame.'});
+  // Porcelain also contains mail addresses, previous paths and commit
+  // summaries. Only render the line, hash, author, day and selected text.
+  let title='',author='',date='';
+  const lines=[];
+  for(const row of data.split('\n')){
+    const head=/^([a-f0-9]{40,64}) \d+ (\d+)(?: \d+)?$/.exec(row);
+    if(head)title=head[2]+' '+head[1].slice(0,12);
+    else if(row.startsWith('author '))author=row.slice(7);
+    else if(row.startsWith('author-time '))date=new Date(Number(row.slice(12))*1000).toISOString().slice(0,10);
+    else if(row.startsWith('\t'))lines.push([title,date,author,'│',row.slice(1)].join(' '));
+  }
+  return lines.join('\n');
+}
+async function listTags(git,args){
+  const start=args.offset??0,end=start+(args.limit??15);
+  const format='%(refname:strip=2) %(if:equals=tag)%(objecttype)%(then)%(*objectname)%(else)%(objectname)%(end)';
+  const tags=await git(['for-each-ref','--count='+end,'--sort=refname','--format='+format,'refs/tags/']);
+  return tags.trimEnd().split('\n').slice(start).join('\n')||'Тегов на этой странице нет.';
+}
+async function createTag(git,conf,signal,args){
+  const id=await commitId(git,args.commit);
+  if(args.message)safeText(args.message);
+  const opts=args.message?await identity(conf,signal):[];
+  await git([...opts,'-c','tag.gpgSign=false','tag',...(args.message?['-a','-F','-']:[]),args.tag,id],
+    {input:args.message,message:'Не удалось создать тег. Проверь имя и существующие теги.'});
+  return 'Создан локальный тег '+args.tag+' на '+id.slice(0,12)+'.';
+}
+
+// Restore the selected blobs into the working tree only. Reuse the editor's
+// preflight, private backups, exact-version checks and compensating rollback.
+async function restore(root,rootId,signal,git,args){
+  const id=args.commit?await commitId(git,args.commit):null;
+  const files=await treeFiles(git,args.paths,id);
+  await exactFiles(git,args.paths);
+  await noUntracked(git,args.paths);
+  const edits=[];
+  try{
+    for(const [path,{mode,hash}] of files){
+      const state=await readEditState(root,path,rootId);
+      const batch=await git(['cat-file','--batch'],{input:hash+'\n',max:96*1024+100});
+      const content=batch.slice(batch.indexOf('\n')+1,-1);
+      check(batch===hash+' blob '+Buffer.byteLength(content)+'\n'+content+'\n',restricted);
+      safeText(content);
+      // Git tracks only the executable bit. Preserve local read/write privacy.
+      const access=(state.mode??0o600)&0o666;
+      const nextMode=mode==='100755'?access|((access&0o444)>>2):access;
+      edits.push({state,content,mode:nextMode});
+    }
+    const {versions}=await applyEditBatch(root,edits,{rootId,signal});
+    const count=edits.filter(e=>e.state.content!==e.content||e.state.mode!==e.mode).length;
+    return ['Восстановлено файлов: '+count+'. Индекс Git не изменён.',
+      ...Object.entries(versions).map(([path,stamp])=>path+' · резервная копия '+stamp)].join('\n');
+  }catch(error){
+    if(error instanceof ChangeError)throw new GitError(error.message);
+    throw error;
+  }
+}
+async function noUntracked(git,paths){
+  check(!(await git(['ls-files','--others','-z','--',...paths])),
+    'В выбранных путях есть неотслеживаемые файлы. Сохрани их перед операцией.');
+}
+async function validateChanges(git,folder,rows){
+  const paths=[...new Set(rows.map(r=>r.path))];
+  check(paths.length<=100,oversized);
+  if(!paths.length)return paths;
+  check(rows.every(r=>r.allowed&&['A','M','D'].includes(r.status)),restricted);
+  await exactFiles(git,paths);
+  await noUntracked(git,paths);
+  for(const path of paths)await inspectFile(folder,path,true);
+  return paths;
+}
+async function cherryPick(git,folder,conf,signal,commit){
+  await clean(git);
+  await branchName(git);
+  const id=await commitId(git,commit);
+  check(id!==await commitId(git),'Выбранный коммит уже находится в HEAD.');
+  const base=await parents(git,id);
+  check(base.length<=1,'Нельзя автоматически переносить merge-коммит.');
+  const rows=await historicalRows(git,base[0],id);
+  check(rows.length,'В коммите нет изменений.');
+  await validateChanges(git,folder,rows);
+  await stagedFiles(git,rows);
+  try{
+    await git([...await identity(conf,signal),'cherry-pick','--no-gpg-sign','-Xno-renames',id]);
+  }catch(e){
+    if(await repoState(join(folder.anchor,'.git'))==='cherry-pick')throw new GitError(pickConflict);
+    throw e;
+  }
+  return 'Перенесён коммит '+id.slice(0,12)+'. Новый HEAD '+(await commitId(git)).slice(0,12)+'.';
+}
+async function finishPick(git,dir,conf,signal,abort){
+  // --continue must never execute a pre-existing series of other commits.
+  check(!(await fs.readdir(dir)).some(s=>s==='sequencer'||s==='REVERT_HEAD'),unsafe);
+  const file=join(dir,'CHERRY_PICK_HEAD');
+  check((await fs.lstat(file)).size<=65,unsafe);
+  const id=(await fs.readFile(file,'utf8')).trim();
+  check(oid.test(id)&&await commitId(git,id)===id,unsafe);
+  if(abort){
+    await git(['cherry-pick','--abort']);
+    return 'Перенос коммита отменён.';
+  }
+  check(!(await git(['ls-files','--unmerged','-z'])),pickConflict);
+  await stagedFiles(git,await changes(git,true));
+  await git([...await identity(conf,signal),'cherry-pick','--continue'],{message:pickConflict});
+  return 'Перенос коммита завершён. Новый HEAD '+(await commitId(git)).slice(0,12)+'.';
+}
+async function stash(git,folder,conf,signal,args){
+  if(args.action==='save'){
+    if(args.message)safeText(args.message);
+    const staged=await changes(git,true),unstaged=await changes(git,false);
+    const paths=await validateChanges(git,folder,[...staged,...unstaged]);
+    check(paths.length,'Нет изменений в отслеживаемых исходниках.');
+    await stagedFiles(git,staged);
+    const opts=await identity(conf,signal);
+    // A staged deletion has no index entry left, so a pathspec naming it
+    // fails. Recheck the complete, validated tracked set before stashing it.
+    const current=[...await changes(git,true),...await changes(git,false)];
+    check(isDeepStrictEqual(current,[...staged,...unstaged]),
+      'Список изменений уже другой. Повтори проверку перед git_stash.');
+    await git([...opts,'stash','push','-q',...(args.message?['-m',args.message]:[])]);
+    return 'Изменения сохранены в stash@{0}. Неотслеживаемые файлы оставлены на месте.';
+  }
+  await clean(git);
+  const number=args.index??0;
+  const id=(await git(['rev-parse','--verify','refs/stash@{'+number+'}^{commit}'],{message:'Проверь номер в git_stash_list.'})).trim();
+  check(oid.test(id));
+  const base=await parents(git,id);
+  check(base.length===2,'Для применения нужен stash без неотслеживаемых файлов.');
+  const rows=[...await historicalRows(git,base[0],id),...await historicalRows(git,base[0],base[1])];
+  await validateChanges(git,folder,rows);
+  await stagedFiles(git,rows);
+  await git(['-c','merge.renames=false','stash','apply','--index','-q',id],
+    {message:'Не удалось применить stash полностью. Проверь git_status и git_review. Запись stash сохранена.'});
+  return 'Применён stash@{'+number+'}. Запись оставлена в списке.';
 }
 function validateOrigin(conf){
   const url=conf.get('remote.origin.url');
@@ -408,12 +604,13 @@ async function identity(conf,signal){
   return options;
 }
 
-async function action(root,name,args,folder,git,conf,signal){
+async function action(root,rootId,name,args,folder,git,conf,signal){
   const dir=join(folder.anchor,'.git');
   const state=await repoState(dir);
   const result=text=>output(text,root);
   const pager=['--max-count='+(args.limit??15),'--skip='+(args.offset??0)];
   if(args.path)check(fileAllowed(args.path),restricted);
+  if(args.paths)check(args.paths.every(fileAllowed),restricted);
   switch(name){
     case 'git_status':{
       const data=fields(await git([...statusArgs,'--branch','--untracked-files=all']));
@@ -421,11 +618,21 @@ async function action(root,name,args,folder,git,conf,signal){
     }
     case 'git_review':return review(git,folder,state);
     case 'git_diff':return result(await gitDiff(git,folder,args));
+    case 'git_blame':return result(await blame(git,args));
+    case 'git_show':return result(await showCommit(git,args));
+    case 'git_diff_branches':return result(await historicalDiff(git,await resolve(git,args.from),await resolve(git,args.to),args.path));
+    case 'git_tags':return result(await listTags(git,args));
+    case 'git_stash_list':return result(await git(['stash','list',...pager,'--abbrev=12','--format=%gd %h %gs','--no-color'],
+      {max:65536,partial:true})||'Нет записей stash на этой странице.');
+    case 'git_cherry_pick_continue':
+    case 'git_cherry_pick_abort':
+      check(state==='cherry-pick','Нет активного переноса одного коммита.');
+      return result(await finishPick(git,dir,conf,signal,name==='git_cherry_pick_abort'));
     case 'git_log':
     case 'git_reflog':{
       const log=name==='git_log',branch=args.branch?[await resolve(git,args.branch)]:[];
       const cmd=log?['log','--format=%h %as %s']:['reflog','show','--format=%h %gd %gs'];
-      return result(await git([...cmd,...pager,'--no-color',...branch,'--',...(args.path?[args.path]:[])],
+      return result(await git([...cmd,...pager,'--abbrev=12','--no-color',...branch,'--',...(args.path?[args.path]:[])],
         {max:65536,partial:true,message:'Нет истории для указанной ветки или файла.'}));
     }
     case 'git_branches':
@@ -455,6 +662,10 @@ async function action(root,name,args,folder,git,conf,signal){
   }
   check(!state,'Сначала заверши текущую операцию Git на Ubuntu.');
   switch(name){
+    case 'git_restore':return result(await restore(root,rootId,signal,git,args));
+    case 'git_stash':return result(await stash(git,folder,conf,signal,args));
+    case 'git_cherry_pick':return result(await cherryPick(git,folder,conf,signal,args.commit));
+    case 'git_tag_create':return result(await createTag(git,conf,signal,args));
     case 'git_commit':
     case 'git_amend':{
       const amend=name==='git_amend',rows=await changes(git,true);
@@ -516,7 +727,7 @@ async function runGit(root,name,args,{rootId,signal}={}){
       check(rootId===await projectIdentity(root)&&before===await stamp(),denied);
       return execute(folder.anchor,[...configArgs,...argv],signal,options);
     };
-    return await action(root,name,args,folder,git,conf,signal);
+    return await action(root,rootId,name,args,folder,git,conf,signal);
   }catch(error){
     if(error instanceof GitError)throw error;
     if(signal?.aborted)throw new GitError('Операция Git отменена.');

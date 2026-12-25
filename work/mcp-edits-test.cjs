@@ -27,7 +27,8 @@ function fixture(t,opts={}) {
     async write(frame){writes[side].push(frame);clip.text=frame}
   });
   const control=new AbortController(), prepared=[],activities=[];
-  const options={version:'1.5.1',timing:{...timing,...opts.timing},runGit:opts.runGit,createIndex:opts.createIndex};
+  const options={version:'1.5.1',timing:{...timing,...opts.timing},runGit:opts.runGit,createIndex:opts.createIndex,
+    runMemory:opts.runMemory,runEdit:opts.runEdit};
   const guestLog=createActivity();
   const guest=(opts.direct?createEditGuest:createSessionGuest)(board('guest'),{...options,projectIdentity,activity:guestLog,
     prepareChange:async(...values)=>{
@@ -346,4 +347,71 @@ test('a guest can grant a fresh session after cancelling an unused one',async t=
   await change(f,'create_file',example);
   await f.call('end_edit_session');
   await f.wait('done');
+});
+
+test('signed batch and notes honour index-only scope even when a write is hidden among reads',async t=>{
+  const events=[];
+  const f=fixture(t,{
+    createIndex:()=>({query:async name=>{events.push(name);return {items:[]}},close:async()=>{}}),
+    runMemory:async(_,name)=>{events.push(name);return {total:0}},
+    runEdit:async(_,name)=>{events.push(name);return {changedPaths:[]}},
+    runGit:async(_,name)=>{events.push(name);return {text:'test'}}
+  });
+  await f.pair();
+  await f.send('mcpEnableIndex');
+  await f.wait('editing');
+  for(const [name,args] of [
+    ['batch_query',{requests:[{name:'project_summary'},{name:'git_tags'}]}],
+    ['memory_save',{topic:'issue',title:'x',body:'REMOTE_BODY'}],
+    ['multi_edit',{edits:[{path:'main.c',old_text:'oldValue',new_text:'newValue'}]}],
+    ['git_restore',{paths:['main.c']}]
+  ])await assert.rejects(f.call(name,args),/не разрешает/);
+  const old=f.writes.a.length;
+  await assert.rejects(f.call('batch_query',{requests:[{name:'get_macros'},{name:'git_push'}]}),/чтения/);
+  assert.equal(f.writes.a.length,old);
+  assert.deepEqual(events,[]);
+  const result=JSON.parse(await f.call('batch_query',{requests:[{name:'get_macros'},{name:'project_context'}]}));
+  assert.deepEqual(result.results.map(r=>r.name),['get_macros','project_context']);
+  assert.ok(result.results.every(r=>r.ok));
+  assert.equal(events.length,2);
+  assert.equal((await f.send()).phase,'editing');
+});
+
+test('each cached read is checked on Ubuntu, stats match frame bytes, a new pairing has an empty cache',async t=>{
+  const text=Array.from({length:36},()=>randomBytes(42).toString('hex')).join('\n');
+  let fresh=text,reads=0;
+  const f=fixture(t,{createIndex:()=>({
+    async query(){reads++;return {text:fresh,path:'file.h'}},
+    async close(){}
+  })});
+  const read=async()=>JSON.parse(await f.call('read_source',{path:'file.h'}));
+  async function activate(){
+    await f.pair();
+    await f.send('mcpEnableIndex');
+    await f.wait('editing');
+  }
+  await activate();
+  const a=f.writes.a.length,b=f.writes.guest.length;
+  assert.equal((await read()).text,text);
+  const after=f.writes.guest.length;
+  assert.equal((await read()).text,text);
+  const hit=payload(f.writes.guest.slice(after),'I512');
+  assert.equal(hit.result._b512,'same');
+  fresh='// changed\n'+text;
+  const afterHit=f.writes.guest.length;
+  assert.equal((await read()).text,fresh);
+  assert.equal(payload(f.writes.guest.slice(afterHit),'I512').result._b512,'delta');
+  assert.equal(reads,3);
+  const count=frames=>({bytes:frames.reduce((n,line)=>n+Buffer.byteLength(line),0),frames:frames.length});
+  const toUbuntu=count(f.writes.a.slice(a)),fromUbuntu=count(f.writes.guest.slice(b));
+  const stats=JSON.parse(await f.call('transfer_stats'));
+  assert.deepEqual(stats.toUbuntu,toUbuntu);
+  assert.deepEqual(stats.fromUbuntu,fromUbuntu);
+  assert.equal(stats.cacheEntries,1);
+  assert.ok(stats.estimatedPayloadBytesSaved>0);
+  await f.call('end_edit_session');
+  await f.wait('done');
+  await activate();
+  assert.equal(JSON.parse(await f.call('transfer_stats')).cacheEntries,0);
+  await f.call('end_edit_session');
 });

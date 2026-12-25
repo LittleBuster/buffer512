@@ -5,7 +5,8 @@ const store=preferences.makeStore();
 const transfer = proto.createApp(board,{store});
 const guest=native && mcpSession.createSessionGuest(board,{store,query:project.queryProject,
   prepareChange:projectChange.prepareChange,projectIdentity:projectChange.projectIdentity,
-  createIndex:projectIndex.createIndex,runGit:gitProject.runGit,version:appVersion});
+  createIndex:projectIndex.createIndex,runGit:gitProject.runGit,runEdit:advancedEdits.runEdit,
+  runMemory:projectMemory.runMemory,version:appVersion});
 const updates=updater.createUpdates(appVersion);
 async function api(msg){
   if(['updates','updateLogin','updateState','updateLogout'].includes(msg?.action))return updates(msg);
@@ -25,8 +26,7 @@ async function start(){
   const args=process.argv.slice(2);
   if(args[0]==='--mcp'&&args.slice(1).every(flag=>['--snapshot-only','--session-edits'].includes(flag))){
     if(process.platform!=='darwin')throw Error('Запусти MCP-сервер на Mac.');
-    return mcpServer.serveMcp({version:appVersion,tools:[...mcpTools.tools,...mcpTools.sessionTools,...mcpTools.changeTools,
-      ...indexTools.indexTools,...mcpTools.sessionChanges,...gitTools.gitTools],
+    return mcpServer.serveMcp({version:appVersion,tools:devTools.allTools,
       call:mcpSession.createSessionClient(board,{store,snapshotOnly:args.includes('--snapshot-only'),
         sessionEditsOnly:args.includes('--session-edits'),...mcpMac.macServices()})});
   }
