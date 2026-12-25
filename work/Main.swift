@@ -246,6 +246,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
               let seq = request["seq"] as? Int, seq > 0,
               let action = request["action"] as? String else { return }
         switch action {
+        case "mcpPath":
+            reply(["seq": seq, "path": Bundle.main.executableURL?.path ?? ""])
         case "authorize": authorize(seq)
         case "signout": signOut(seq)
         case "openRelease":
@@ -414,6 +416,19 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         closing = true
         stop()
     }
+}
+
+// A stdio client owns this process. Replace it with the bundled runtime before
+// creating NSApplication so no second window opens and cancellation reaches Node.
+if CommandLine.arguments.dropFirst().elementsEqual(["--mcp"]) {
+    guard let executable = Bundle.main.executableURL,
+          let script = Bundle.main.url(forResource: "clip512", withExtension: "cjs") else { exit(1) }
+    let node = executable.deletingLastPathComponent().appendingPathComponent("node").path
+    let args = [node, script.path, "--mcp"].map { strdup($0) } + [nil]
+    let env = ["PATH=/usr/bin:/bin", "HOME=" + NSHomeDirectory(), "LANG=en_US.UTF-8"].map { strdup($0) } + [nil]
+    execve(node, args, env)
+    perror("MCP")
+    exit(1)
 }
 
 MainActor.assumeIsolated {

@@ -61,6 +61,12 @@ dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
 #releaseDialog .releaseInfo{padding-block:14px;margin-block:16px;border-block:1px solid var(--line)}
 #releaseDialog .releaseInfo p{margin:0 0 7px;font:14px var(--mono);color:var(--mint)}
 #releaseDialog .actions{margin-top:20px;justify-content:flex-end;flex-wrap:wrap}
+#mcpHelp{font-size:14px;width:min(560px,94%);max-height:92vh}
+#mcpHelp h2{font-size:18px}
+#mcpHelp pre{color:var(--mint);background:var(--bg);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;font:13px/1.6 var(--mono);user-select:text}
+#mcpHelp .row{justify-content:flex-end;margin-top:18px}
+#mcpButton{border:1px solid var(--line);font-family:var(--mono)}
+@media(max-width:910px){#host{display:none}header{gap:4px}#help{font-size:0;gap:0}#help svg{display:block!important}}
 #releaseNotice{display:block;color:#ffb1ab}
 #releaseNotice:empty{display:none}
 #guide{border-top:1px solid var(--line);margin:0 0 16px;padding:8px 0;color:#c5cdd7;font-size:14px}
@@ -110,8 +116,9 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <button id="testTab" aria-pressed="false" aria-controls="testPanel"><svg viewBox="0 0 24 24"><path d="M4 19a10 10 0 1 1 16 0M12 14l5-6M5 14h1m12 0h1M7 8l1 1m4-4v1"/><circle cx="12" cy="14" r="1.5"/></svg>Тест буфера</button>
 </nav>
 <div class="spacer"></div><span id="host"></span>
+<button id="mcpButton" class="slim" hidden title="Подключить Codex" aria-haspopup="dialog">MCP</button>
 <button id="updates" class="slim" hidden title="Обновления" aria-label="Обновления" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 0 1 14-4l2 3M20 3v6h-6M20 14a8 8 0 0 1-14 4l-2-3M4 21v-6h6"/></svg><span id="buildVersion">Версия</span></button>
-<button id="help" class="slim" aria-controls="guide" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3l-1 1v1m0 3h.01"/></svg>Как передать</button>
+<button id="help" class="slim" aria-label="Как передать" title="Как передать" aria-controls="guide" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3l-1 1v1m0 3h.01"/></svg>Как передать</button>
 </header>
 <div id="guide" hidden>
 <ol><li>Вставь код в поле на компьютере, с которого отправляешь.</li>
@@ -180,6 +187,14 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <button id="releaseAuth" class="primary" hidden>Войти в GitHub</button>
 </div>
 </dialog>
+<dialog id="mcpHelp" aria-labelledby="mcpTitle">
+<h2 id="mcpTitle">Исходники Ubuntu в Codex</h2>
+<p>Оставь приложение в постоянной папке. Добавь этот блок в <code>~/.codex/config.toml</code> и перезапусти Codex. Если раздел buffer512 уже есть, замени его.</p>
+<pre id="mcpConfig"></pre>
+<p>На Ubuntu открой <b>MCP → Выбрать папку → Принять запрос</b>. В Codex попроси найти символ, показать список файлов или прочитать строки. На Ubuntu проверь результат и подтверди передачу.</p>
+<small>Один запрос на каждое приглашение. Обмен заменяет содержимое буфера. Окно на Mac можно закрыть.</small>
+<div class="row"><button id="mcpDone">Закрыть</button><button id="mcpCopy" class="primary">Копировать настройки</button></div>
+</dialog>
 <dialog id="guard" aria-labelledby="question">
 <h2 id="question"></h2>
 <div class="row" style="margin-top:22px"><div class="spacer"></div><button id="no">Отмена</button><button id="yes" class="primary"></button></div>
@@ -245,6 +260,7 @@ function controls(){
  $('test').disabled=off;
  $('reset').disabled=lock||!online;
  $('updates').disabled=lock||!online;
+ $('mcpButton').disabled=lock||!online;
 }
 function content(text){
  raw=text;
@@ -267,6 +283,7 @@ function render(s){
  all('progress',e=>{e.hidden=!busy;if(s.total||s.progress>0)e.value=s.progress;else e.removeAttribute('value')});
  $('packages').hidden=s.platform!=='linux';
  if(s.platform==='darwin'&&$('updates').hidden){
+  $('mcpButton').hidden=false;
   $('updates').hidden=false;
   releaseRequest('updateState')
  }
@@ -327,6 +344,23 @@ async function releaseRequest(action){
  finally{releaseBusy=false;releaseControls()}
 }
 $('updates').onclick=()=>{$('releaseDialog').showModal();releaseRequest('updateState')};
+$('mcpButton').onclick=async()=>{
+ try{
+  const {path}=await request('mcpPath');
+  if(!path)throw Error();
+  $('mcpConfig').textContent='[mcp_servers.buffer512]\ncommand = '+JSON.stringify(path)+'\nargs = ["--mcp"]\ntool_timeout_sec = 240\ndefault_tools_approval_mode = "prompt"\n';
+  $('mcpCopy').textContent='Копировать настройки';
+  $('mcpHelp').showModal()
+ }catch{$('notice').textContent='Не удалось определить путь к приложению.'}
+};
+$('mcpDone').onclick=()=>$('mcpHelp').close();
+$('mcpCopy').onclick=async()=>{
+ try{
+  const r=await request('copy',{text:$('mcpConfig').textContent});
+  if(r.error)throw Error();
+  $('mcpCopy').textContent='Скопировано'
+ }catch{$('mcpCopy').textContent='Выдели текст вручную'}
+};
 $('releaseClose').onclick=()=>$('releaseDialog').close();
 $('releaseAuth').onclick=()=>releaseRequest('authorize');
 $('releaseLogout').onclick=()=>releaseRequest('signout');

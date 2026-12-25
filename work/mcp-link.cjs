@@ -1,0 +1,205 @@
+'use strict';
+const {randomBytes}=require('node:crypto');
+const {setTimeout:pause}=require('node:timers/promises');
+const {createApp}=require('./protocol.cjs');
+const {validate}=require('./mcp-tools.cjs');
+
+const ready=/^B512 READY ([-_A-Za-z0-9]{16})$/;
+const maxText=32768;
+const maxRequest=4096;
+const invalid=()=>Error('Некорректное сообщение MCP. Начни новый запрос.');
+const active=['waiting','request','loading','preview','sending'];
+function decode(text,fields,max){
+  if(typeof text!=='string'||Buffer.byteLength(text)>max)throw invalid();
+  let obj;
+  try {obj=JSON.parse(text)}catch{throw invalid()}
+  if(!obj||Object.getPrototypeOf(obj)!==Object.prototype||obj.v!==1||
+    Object.keys(obj).length!==fields.length+1||!fields.every(f=>Object.hasOwn(obj,f)))throw invalid();
+  return obj;
+}
+
+// Q512 and P512 have the same header width as C512. Only the short start
+// frame carries the invitation ID. This is correlation, not authentication.
+function channel(board,tag,id,signal){
+  const prefix=tag+' ';
+  return {
+    backend:board.backend,
+    async read(){
+      const line=(await board.read(512)).trim();
+      signal.throwIfAborted();
+      if(line==='B512 STOP '+id)throw Error('Запрос отменён на другом компьютере.');
+      if(!line.startsWith(prefix)||Buffer.byteLength(line)>512)return '';
+      let frame='C512 '+line.slice(5);
+      if(frame.startsWith('C512 S ')){
+        if(!frame.endsWith(' '+id))return '';
+        frame=frame.slice(0,-17);
+      }
+      return frame;
+    },
+    async write(frame){
+      signal.throwIfAborted();
+      const line=prefix+frame.slice(5)+(frame.startsWith('C512 S ')?' '+id:'');
+      if(Buffer.byteLength(line)>512)throw invalid();
+      await board.write(line);
+    }
+  };
+}
+
+async function exchange(ctx,tag,sendText){
+  const {board,platform,signal,id,store,timing={},progress}=ctx;
+  const sending=sendText!==undefined;
+  const transfer=createApp(channel(board,tag,id,signal),{
+    wait:tag==='Q512'?120000:150000,handshake:15000,...timing,platform,
+    store:store && {load(){
+      const profile=structuredClone(store.load());
+      if(profile)for(const d of [profile.up,profile.down])d.packet=Math.min(512,d.packet);
+      return profile;
+    }},
+    receiveLimit:tag==='Q512'?maxRequest:200000
+  });
+  signal.throwIfAborted();
+  try{
+    let s=await transfer({action:sending?'send':'receive',text:sendText});
+    while(!s.error && ['sending','receiving'].includes(s.phase)){
+      progress?.(s.progress,s.current,s.total);
+      await pause(timing.tick??40,undefined,{signal});
+      s=await transfer({action:'state'});
+    }
+    signal.throwIfAborted();
+    if(s.error||s.phase!=='done')throw Error(s.error||s.message);
+    if(!sending)return (await transfer({action:'result'})).text;
+  }finally{
+    await transfer({action:'cancel'});
+  }
+}
+
+// Never restore unrelated or old clipboard data. Only stop a live exchange.
+async function stop(ctx){
+  if(ctx?.id && (ctx.connected||ctx.platform==='linux')){
+    try{
+      const current=await ctx.board.read(512);
+      if(current==='B512 READY '+ctx.id || (ctx.connected&&/^[QP]512 /.test(current)))
+        await ctx.board.write('B512 STOP '+ctx.id);
+    }catch{}
+  }
+}
+
+function createClient(board,{store,timing={}}={}){
+  return async function call(name,args,abort,report=()=>{}){
+    validate(name,args);
+    if(board.backend==='missing')throw Error('Нет доступа к буферу обмена на Mac.');
+    const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??230000)]);
+    const ctx={board,store,timing,signal,platform:'darwin'};
+    report('В Ubuntu открой MCP, выбери проект и нажми «Принять запрос».');
+    const until=Date.now()+(timing.invite??45000);
+    try{
+      do{
+        signal.throwIfAborted();
+        const match=ready.exec(await board.read(512));
+        if(match){ctx.id=match[1];break}
+        await pause(timing.invitePoll??200,undefined,{signal});
+      }while(Date.now()<until);
+      if(!ctx.id)throw Error('На Ubuntu нажми «MCP → Принять запрос» и повтори вызов. Проверь синхронизацию буфера.');
+      report('Передаю запрос в Ubuntu…');
+      await exchange(ctx,'Q512',JSON.stringify({v:1,name,args}));
+      ctx.connected=true;
+      report('Подтверди предпросмотр и отправку в Ubuntu.');
+      ctx.progress=(_,i,n)=>{if(n)report('Получаю результат · '+i+' из '+n)};
+      const data=await exchange(ctx,'P512');
+      const result=decode(data,['status','text'],200000);
+      if(result.status==='declined' && result.text==='')throw Error('Пользователь отклонил запрос на Ubuntu.');
+      if(!['ok','error'].includes(result.status)||typeof result.text!=='string'||!result.text.isWellFormed()||
+        !result.text||result.text.includes('\0')||Buffer.byteLength(result.text)>maxText)throw invalid();
+      if(result.status==='error')throw Error(result.text);
+      return result.text;
+    }catch(e){
+      if(signal.aborted){
+        await stop(ctx);
+        throw Error(abort.aborted?'Запрос отменён.':'Время запроса MCP истекло.');
+      }
+      throw e;
+    }
+  };
+}
+
+// A single, manually armed request. Only local GTK actions can supply a
+// root, initiate filesystem access or authorize the exact preview to send.
+function createGuest(board,{store,query,timing={}}){
+  let session;
+  const initial=()=>({phase:'idle',message:'Выбери папку проекта.',request:'',preview:'',progress:0});
+  let state=initial();
+  function finish(phase,message){
+    clearTimeout(session?.timer);
+    session=undefined;
+    state={...initial(),phase,message,progress:phase==='done'?1:0};
+  }
+  function launch(ctx,fn){
+    ctx.task=fn().catch(async error=>{
+      if(session!==ctx || ctx.signal.aborted)return;
+      await stop(ctx);
+      if(session===ctx)finish('error',error.message);
+    });
+  }
+  function listen(root){
+    if(typeof root!=='string'||!root.startsWith('/')||root.includes('\0'))throw Error('Выбери папку проекта.');
+    const controller=new AbortController();
+    const ctx=session={board,store,timing,platform:'linux',root,controller,signal:controller.signal,
+      id:randomBytes(12).toString('base64url'),progress:p=>{if(session===ctx)state.progress=p}};
+    state={...initial(),phase:'waiting',message:'Ожидаю один запрос из Codex на Mac…'};
+    launch(ctx,async()=>{
+      await board.write('B512 READY '+ctx.id);
+      const data=await exchange(ctx,'Q512');
+      if(session!==ctx)return;
+      const {name,args}=decode(data,['name','args'],maxRequest);
+      const request=validate(name,args);
+      Object.assign(ctx,{name,args,connected:true});
+      state={...initial(),phase:'request',request,message:'Проверь запрос перед чтением файлов.'};
+      ctx.timer=setTimeout(()=>{
+        if(session===ctx)finish('error','Время подтверждения истекло. Прими новый запрос.');
+      },timing.review??120000);
+    });
+  }
+  function preview(ctx){
+    state.phase='loading';
+    state.message='Готовлю предпросмотр на Ubuntu…';
+    launch(ctx,async()=>{
+      let result;
+      try{result=await query(ctx.root,ctx.name,ctx.args);ctx.status='ok'}
+      catch(error){result=error.message;ctx.status='error'}
+      if(session!==ctx)return;
+      if(typeof result!=='string'||!result||!result.isWellFormed()||result.includes('\0')||
+         Buffer.byteLength(result)>maxText)throw Error('Результат не помещается в 32 КиБ. Уточни запрос.');
+      state.preview=result;
+      state.phase='preview';
+      state.message=(ctx.status==='error'?'Ошибка чтения. ':'')+
+        'На Mac уйдёт только показанный текст · '+Buffer.byteLength(result)+' Б';
+    });
+  }
+  function answer(ctx,decline){
+    clearTimeout(ctx.timer);
+    const data=JSON.stringify({v:1,status:decline?'declined':ctx.status,text:decline?'':state.preview});
+    state={...initial(),phase:'sending',message:decline?'Передаю отказ…':'Передаю результат на Mac…'};
+    launch(ctx,async()=>{
+      await exchange(ctx,'P512',data);
+      if(session===ctx)finish('done',decline?'Запрос отклонён.':'Mac подтвердил получение результата.');
+    });
+  }
+  async function handle({seq,action,text}){
+    const ctx=session;
+    if(action==='mcpCancel'){
+      finish('idle','Запрос закрыт.');
+      if(ctx){
+        ctx.controller.abort();
+        await ctx.task;
+        await stop(ctx);
+      }
+    }else if(!ctx&&action==='mcpListen'){
+      try{listen(text)}catch(e){finish('error',e.message)}
+    }else if(ctx&&action==='mcpPreview'&&state.phase==='request')preview(ctx);
+    else if(ctx&&action==='mcpApprove'&&state.phase==='preview')answer(ctx,false);
+    else if(ctx&&action==='mcpDecline'&&['request','preview'].includes(state.phase))answer(ctx,true);
+    return {seq,mcp:{...state}};
+  }
+  return {handle,busy:()=>active.includes(state.phase)};
+}
+module.exports={createGuest,createClient};

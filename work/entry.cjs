@@ -1,13 +1,30 @@
 const reply=obj=>process.stdout.write(JSON.stringify(obj)+'\n');
 const native=process.platform==='linux' && process.argv.includes('--gtk-native');
 const board=native?nativeIO.makeNativeClipboard(reply,process.argv.includes('--wayland')?'wayland':'gtk'):clip;
-const transfer = proto.createApp(board,{store:preferences.makeStore()});
+const store=preferences.makeStore();
+const transfer = proto.createApp(board,{store});
+const guest=native && mcpLink.createGuest(board,{store,query:project.queryProject});
 const updates=updater.createUpdates(appVersion);
-function api(msg){
-  return ['updates','updateLogin','updateState','updateLogout'].includes(msg?.action) ? updates(msg) : transfer(msg);
+async function api(msg){
+  if(['updates','updateLogin','updateState','updateLogout'].includes(msg?.action))return updates(msg);
+  if(guest && typeof msg?.action==='string' && msg.action.startsWith('mcp')){
+    if(msg.action==='mcpListen'){
+      const current=await transfer({action:'state'});
+      if(['sending','receiving','testing'].includes(current.phase))
+        return {seq:msg.seq,mcp:{phase:'error',message:'Сначала заверши передачу в редакторе.'}};
+    }
+    return guest.handle(msg);
+  }
+  if(guest && guest.busy() && !['state','result'].includes(msg?.action))
+    return {...await transfer({action:'state',seq:msg.seq}),error:'Заверши запрос MCP.'};
+  return transfer(msg);
 }
 async function start(){
   const args=process.argv.slice(2);
+  if(args.length===1 && args[0]==='--mcp'){
+    if(process.platform!=='darwin')throw Error('Запусти MCP-сервер на Mac.');
+    return mcpServer.serveMcp({version:appVersion,tools:mcpTools.tools,call:mcpLink.createClient(board,{store})});
+  }
   if (args.includes('--self-test')) {
     const test='// Пример обмена\nconst test = "Привет! 🍏";\n'.repeat(250);
     const packet=proto.encode(test);

@@ -116,7 +116,7 @@ function createApp(clipboard, options={}) {
       if(line===last && ack){await io.write(ack); continue}
       if(complete!==null) continue;
       const meta=hello.exec(line);
-      if(meta&&!parts.length&&+meta[3]<=LIMIT&&+meta[2]<=maxPackets(+meta[3])){
+      if(meta&&!parts.length&&+meta[3]<=Math.min(LIMIT,options.receiveLimit??LIMIT)&&+meta[2]<=maxPackets(+meta[3])){
         if(line!==start) {
           start=line; sid=token(); n=+meta[2]; length=+meta[3]; sha=meta[4];
           parts=[]; last=''; ack=''; ready='C512 R '+meta[1]+' '+sid;

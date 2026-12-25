@@ -1,0 +1,154 @@
+'use strict';
+// Exercise the distributed JS through its real --mcp and --gtk-native entry
+// points. Neither child inherits credentials, user preferences or the host PATH.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {resolve,join}=require('node:path');
+const {tmpdir}=require('node:os');
+const {createHash}=require('node:crypto');
+const {createInterface}=require('node:readline');
+const {spawn}=require('node:child_process');
+const {setTimeout:pause}=require('node:timers/promises');
+const node=resolve(process.argv[2]||process.execPath);
+const script=resolve(process.argv[3]||join(__dirname,'..','outputs','clip512.cjs'));
+
+async function main(){
+  const tmp=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'b512-mcp-')));
+  const project=join(tmp,'project'),board=join(tmp,'board');
+  const children=[],frames=[],failure=Promise.withResolvers();
+  let stopping=false,approved=false,progress=0;
+  const deadline=setTimeout(()=>failure.reject(Error('MCP stdio test timed out')),35000);
+
+  function clipboard({clipboard:op,id,text,limit}){
+    if(op==='read'){
+      assert.ok(limit>0 && limit<=512);
+      text=fs.readFileSync(board,'utf8');
+    }else{
+      assert.equal(op,'write');
+      assert.ok(Buffer.byteLength(text)<=512,'oversized Ubuntu packet');
+      assert.ok(approved||!text.startsWith('P512 '),'response sent before approval');
+      frames.push(text);
+      fs.writeFileSync(board+'.guest',text);
+      fs.renameSync(board+'.guest',board);
+    }
+    return {clipboard:'reply',id,ok:true,text};
+  }
+
+  function launch(platform){
+    const mac=platform==='darwin',args=[];
+    if(process.platform!==platform){
+      const shim=join(tmp,platform+'.cjs');
+      fs.writeFileSync(shim,"Object.defineProperty(process,'platform',{value:'"+platform+"'});");
+      args.push('--require',shim);
+    }
+    const child=spawn(mac?node:process.execPath,[...args,script,mac?'--mcp':'--gtk-native'],{
+      cwd:tmp,env:{HOME:tmp,PATH:tmp,BOARD:board},stdio:['pipe','pipe','inherit']
+    });
+    const closed=new Promise(done=>child.once('close',code=>{
+      if(!stopping)failure.reject(Error(platform+' exited early, code '+code));
+      done(code);
+    }));
+    children.push({child,closed});
+    child.on('error',failure.reject);
+    child.stdin.on('error',failure.reject);
+    const pending=new Map();
+    let seq=0;
+    function write(msg){child.stdin.write(JSON.stringify(msg)+'\n')}
+    createInterface({input:child.stdout}).on('line',line=>{
+      try{
+        const msg=JSON.parse(line);
+        if(!mac && msg.clipboard)return write(clipboard(msg));
+        if(mac){
+          assert.equal(msg.jsonrpc,'2.0');
+          if(msg.method==='notifications/progress'){
+            assert.equal(msg.params.progressToken,42);
+            assert.ok(msg.params.progress>progress);
+            progress=msg.params.progress;
+            return;
+          }
+          assert.equal(msg.error,undefined);
+        }
+        const id=mac?msg.id:msg.seq;
+        assert.ok(pending.has(id),'unexpected '+platform+' response');
+        pending.get(id)(mac?msg.result:msg.mcp);
+        pending.delete(id);
+      }catch(e){failure.reject(e)}
+    });
+    return (method,params)=>{
+      if(method==='notifications/initialized')return write({jsonrpc:'2.0',method});
+      const id=++seq;
+      return new Promise(done=>{
+        pending.set(id,done);
+        write(mac?{jsonrpc:'2.0',id,method,params}:{seq:id,action:method,text:params});
+      });
+    };
+  }
+
+  async function scenario(){
+    fs.mkdirSync(project);
+    fs.writeFileSync(board,'');
+    // macOS writes and Ubuntu writes replace the same simulated clipboard atomically.
+    fs.writeFileSync(join(tmp,'pbpaste'),'#!/bin/sh\nexec /bin/cat "$BOARD"\n',{mode:0o700});
+    fs.writeFileSync(join(tmp,'pbcopy'),[
+      '#!/bin/sh','set -e','/bin/cat > "$BOARD.mac"','/bin/cat "$BOARD.mac" >> "$BOARD.sent"',
+      'echo >> "$BOARD.sent"','/bin/mv "$BOARD.mac" "$BOARD"',''
+    ].join('\n'),{mode:0o700});
+    const path='main.c',file=join(project,path);
+    const lines=Array.from({length:100},(_,i)=>
+      '// Строка '+i+' '+createHash('sha256').update('fixture-'+i).digest('hex'));
+    const expected=lines.slice(1,99).map((line,i)=>(i+2)+': '+line).join('\n');
+    fs.writeFileSync(file,lines.join('\r\n')+'\r\n');
+    const mac=launch('darwin'),guest=launch('linux');
+    async function waitFor(phase){
+      while(!stopping){
+        const state=await guest('mcpState');
+        if(state.phase===phase)return state;
+        assert.notEqual(state.phase,'error',state.message);
+        await pause(40);
+      }
+    }
+    const init=await mac('initialize',{protocolVersion:'2025-11-25',capabilities:{},
+      clientInfo:{name:'buffer512-test',version:'1'}});
+    assert.equal(init.protocolVersion,'2025-11-25');
+    mac('notifications/initialized');
+    const {tools}=await mac('tools/list');
+    assert.deepEqual(tools.map(t=>t.name).sort(),['find_symbol','grep','list_files','read_file']);
+    assert.equal(fs.readFileSync(board,'utf8'),'');
+    assert.equal((await guest('mcpListen',project)).phase,'waiting');
+    const pending=mac('tools/call',{name:'read_file',arguments:{path,start_line:2,end_line:99},
+      _meta:{progressToken:42}});
+    const request=await waitFor('request');
+    assert.ok(request.request.includes(path));
+    assert.equal(request.preview,'');
+    await guest('mcpPreview');
+    const preview=await waitFor('preview');
+    assert.equal(preview.preview,expected);
+    fs.writeFileSync(file,'// changed after preview');
+    approved=true;
+    await guest('mcpApprove');
+    const [result]=await Promise.all([pending,waitFor('done')]);
+    assert.ok(!result.isError);
+    assert.deepEqual(result.content,[{type:'text',text:expected}]);
+    assert.ok(progress>0);
+    const packets=new Set(frames.filter(s=>s.startsWith('P512 D ')));
+    assert.ok(packets.size>=10);
+    const sent=fs.readFileSync(board+'.sent','utf8').trimEnd().split('\n');
+    assert.ok(sent.some(s=>s.startsWith('Q512 D ')));
+    assert.ok(sent.every(s=>Buffer.byteLength(s)<=512),'oversized Mac packet');
+    stopping=true;
+    for(const {child} of children)child.stdin.end();
+    for(const {closed} of children)assert.equal(await closed,0);
+    console.log('MCP stdio → GTK → preview → approval → stdio OK,',
+      Buffer.byteLength(expected),'bytes in',packets.size,'distinct data packets ≤512 bytes');
+  }
+  try{
+    await Promise.race([scenario(),failure.promise]);
+  }finally{
+    stopping=true;
+    clearTimeout(deadline);
+    for(const {child} of children)if(child.exitCode===null)child.kill('SIGKILL');
+    await Promise.all(children.map(c=>c.closed));
+    fs.rmSync(tmp,{recursive:true,force:true});
+  }
+}
+main().catch(e=>{console.error(e);process.exitCode=1});
