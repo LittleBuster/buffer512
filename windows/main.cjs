@@ -28,7 +28,8 @@ const {createApp,encode,decode}=require('./protocol.cjs');
 const {makeStore}=require('./profile.cjs');
 const {createUpdates}=require('./updates.cjs');
 const {createSessionClient}=require('./mcp-session.cjs');
-const {tools,sessionTools,changeTools}=require('./mcp-tools.cjs');
+const {sessionTools}=require('./mcp-tools.cjs');
+const {allTools:actions}=require('./dev-tools.cjs');
 const {serveMcp}=require('./mcp-server.cjs');
 const version=app.getVersion();
 const page=join(__dirname,'ui.html');
@@ -43,7 +44,6 @@ const board={
   async write(text){clipboard.writeText(text)}
 };
 let store,services;
-const actions=[...tools,...sessionTools,...changeTools];
 function hostText(s){return s.replace(/\bMac\b/g,'Windows')}
 async function server(){
   if(args.slice(1).some(flag=>!['--snapshot-only','--session-edits'].includes(flag)))return app.exit(64);
@@ -138,21 +138,25 @@ async function ui(){
   // profile. Do not copy data, open a release URL or query any real project.
   const sample='Тест 512\n'.repeat(400);
   const packet=encode(sample),parts=packet.start.split(' ');
-  if(decode(packet.chunks,+parts[4],parts[5])!==sample||actions.length!==16)throw Error('Core self-test failed');
+  if(decode(packet.chunks,+parts[4],parts[5])!==sample||new Set(actions.map(t=>t.name)).size!==84)throw Error('Core self-test failed');
   const ok=await web.executeJavaScript('('+async function(){
     const tab=document.getElementById('mcpTab');
     if(!window.clip512)throw Error('Missing preload bridge');
-    if(tab.hidden)await new Promise((resolve,reject)=>{
+    if(tab!==document.querySelector('nav button')||tab.getAttribute('aria-pressed')!=='true'||document.getElementById('mcpPanel').hidden)
+      throw Error('MCP must open first');
+    if(document.getElementById('host').textContent!=='Windows')await new Promise((resolve,reject)=>{
       const timeout=setTimeout(()=>{observer.disconnect();reject(Error('MCP tab did not load'))},10000);
       const observer=new MutationObserver(()=>{
-        if(tab.hidden)return;
+        if(document.getElementById('host').textContent!=='Windows')return;
         observer.disconnect();
         clearTimeout(timeout);
         resolve();
       });
-      observer.observe(tab,{attributes:true,attributeFilter:['hidden']});
+      observer.observe(document.getElementById('host'),{childList:true,subtree:true,characterData:true});
     });
     const reply=await window.clip512.request({seq:23123,action:'mcpLog'});
+    document.getElementById('editorTab').click();
+    if(!document.getElementById('mcpPanel').hidden)throw Error('Could not switch to editor');
     tab.click();
     return document.getElementById('host').textContent==='Windows'&&
       !document.getElementById('mcpPanel').hidden&&Array.isArray(reply.entries);

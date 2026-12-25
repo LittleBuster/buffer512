@@ -4,7 +4,9 @@ const board=native?nativeIO.makeNativeClipboard(reply,process.argv.includes('--w
 const store=preferences.makeStore();
 const transfer = proto.createApp(board,{store});
 const guest=native && mcpSession.createSessionGuest(board,{store,query:project.queryProject,
-  prepareChange:projectChange.prepareChange,projectIdentity:projectChange.projectIdentity,version:appVersion});
+  prepareChange:projectChange.prepareChange,projectIdentity:projectChange.projectIdentity,
+  createIndex:projectIndex.createIndex,runGit:gitProject.runGit,runEdit:advancedEdits.runEdit,
+  runMemory:projectMemory.runMemory,version:appVersion});
 const updates=updater.createUpdates(appVersion);
 async function api(msg){
   if(['updates','updateLogin','updateState','updateLogout'].includes(msg?.action))return updates(msg);
@@ -24,7 +26,7 @@ async function start(){
   const args=process.argv.slice(2);
   if(args[0]==='--mcp'&&args.slice(1).every(flag=>['--snapshot-only','--session-edits'].includes(flag))){
     if(process.platform!=='darwin')throw Error('Запусти MCP-сервер на Mac.');
-    return mcpServer.serveMcp({version:appVersion,tools:[...mcpTools.tools,...mcpTools.sessionTools,...mcpTools.changeTools],
+    return mcpServer.serveMcp({version:appVersion,tools:devTools.allTools,
       call:mcpSession.createSessionClient(board,{store,snapshotOnly:args.includes('--snapshot-only'),
         sessionEditsOnly:args.includes('--session-edits'),...mcpMac.macServices()})});
   }
@@ -33,6 +35,7 @@ async function start(){
     const packet=proto.encode(test);
     const f=packet.start.split(' ');
     if(proto.decode(packet.chunks,+f[4],f[5])!==test)throw Error('Ошибка самопроверки.');
+    if(bundledLLVM.packaged)await llvmSmoke.verify();
     console.log('Буфер 512 '+appVersion+' · Node.js '+process.version+' · '+process.arch+' · '+board.backend+' · тест сжатия и SHA-256 пройден.');
     return;
   }
@@ -50,6 +53,7 @@ async function start(){
       tail=lines.pop();
       lines.forEach(consume);
     });
+    if(native)process.once('SIGTERM',()=>process.exit(0));
     process.stdin.on('end',()=>process.exit(0));
     if(!native) reply({html});
     return;

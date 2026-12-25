@@ -2,7 +2,8 @@
 const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
 const {createGuest,createClient,exchange,stop,decode}=require('./mcp-link.cjs');
-const {validate,sessionTools}=require('./mcp-tools.cjs');
+const {validate,sessionTools,sessionChanges}=require('./mcp-tools.cjs');
+const {hasResult}=require('./dev-tools.cjs');
 const {prepareSnapshot,validateSnapshot,querySnapshot}=require('./project.cjs');
 const {createActivity,describe}=require('./mcp-activity.cjs');
 const {createChangeGuest,sendChange,isChange}=require('./mcp-change.cjs');
@@ -66,7 +67,7 @@ function createSessionGuest(board,options){
       if(!ack.ok)throw Error('Mac не принял снимок. Проверь сообщение в Codex.');
       if(ack.stored!==ctx.saved)throw mismatch();
       finish(ctx,'done',check?'Буфер 512 на Mac ответил. Связь работает в обе стороны.':
-        ctx.saved?'Зашифрованный снимок сохранён на Mac.':'Снимок открыт на Mac на 30 минут.',ctx.saved);
+        ctx.saved?'Зашифрованный снимок сохранён на Mac.':'Снимок открыт в памяти MCP на Mac до закрытия проекта или выхода из MCP.',ctx.saved);
     });
   }
   function start(action,root){
@@ -129,28 +130,16 @@ function createSessionClient(board,options={}){
   const {timing={},store,vault,viewer=async()=>'unknown',activity=createActivity()}=options;
   const single=createClient(board,options);
   const edits=createEditClient(board,options);
-  let live,timer,lastContact,expired=false,hadSaved=false;
-  function clear(){
-    clearTimeout(timer);
-    live=undefined;
-    expired=false;
-  }
-  function expire(){
-    clear();
-    expired=true;
-  }
+  // Keep hadSaved set if another client removes the saved snapshot. A read
+  // must not silently switch to the clipboard after that external deletion.
+  let live,lastContact,hadSaved=false;
   async function snapshot(){
-    if(live&&live.expires<=Date.now())expire();
     if(live)return live;
     const saved=await vault?.load();
-    if(!saved){
-      if(hadSaved){hadSaved=false;expired=true}
-      return;
-    }
+    if(!saved)return;
     if(saved.v!==1||!Number.isSafeInteger(saved.created)||saved.created<1)throw mismatch();
     validateSnapshot(saved.files);
     hadSaved=true;
-    expired=false;
     return saved;
   }
   function contact(version){
@@ -201,17 +190,13 @@ function createSessionClient(board,options={}){
         if(saved){
           if(!vault)throw Error('Для сохранения запусти MCP из приложения на Mac.');
           await vault.save({v:1,created,files},signal);
-          clear();
-          hadSaved=true;
+          live=undefined;
         }else{
           if(await vault?.load())throw Error('Сначала закрой сохранённый проект командой close_project или включи «Запомнить проект» на Ubuntu.');
           signal.throwIfAborted();
-          clear();
-          const ttl=timing.ttl??1800000;
-          live={files,created,expires:created+ttl};
-          timer=setTimeout(expire,ttl);
-          timer.unref?.();
+          live={files,created};
         }
+        hadSaved=saved;
       }catch(e){
         // A completed negative receipt is terminal. STOP would overwrite its
         // final frame before the other side can display the actual reason.
@@ -221,7 +206,7 @@ function createSessionClient(board,options={}){
       let warning='';
       try{await receipt(true,saved)}
       catch{warning=' Ubuntu могла не получить подтверждение. Проверь состояние сессии.'}
-      return 'Снимок принят · файлов '+files.length+(saved?' · сохранён на Mac.':' · открыт на 30 минут.')+
+      return 'Снимок принят · файлов '+files.length+(saved?' · сохранён на Mac.':' · в памяти до закрытия проекта или выхода из MCP.')+
         ' Чтение и поиск локальные. Для изменений повтори передачу.'+warning;
     }catch(e){
       if(signal.aborted){
@@ -239,7 +224,7 @@ function createSessionClient(board,options={}){
       abort.throwIfAborted();
       const sessionTool=sessionTools.some(t=>t.name===name);
       let result;
-      if(name==='start_edit_session'||name==='end_edit_session'||
+      if(name==='start_edit_session'||name==='end_edit_session'||hasResult(name)||sessionChanges.some(t=>t.name===name)||
           (isChange(name)&&(edits.active()||options.sessionEditsOnly))){
         result=await edits.call(name,args,abort,report,event);
       }else if(isChange(name)){
@@ -252,13 +237,13 @@ function createSessionClient(board,options={}){
           const local=status==='detected'?'обнаружен':status==='not_seen'?'не обнаружен':'не удалось проверить';
           const current=await snapshot();
           const details=current?('Снимок · файлов '+current.files.length+' · '+new Date(current.created).toISOString()+
-            (current.expires?' · до '+new Date(current.expires).toISOString():' · сохранён на Mac')):'Активного снимка нет.';
+            (current===live?' · в памяти MCP':' · сохранён на Mac')):'Активного снимка нет.';
           result='Remote Viewer на Mac · '+local+'. Последний ответ Ubuntu в этом процессе · '+
             (lastContact||'пока нет')+'. Для проверки сейчас используй check_connection.\n'+details+'\n'+edits.status();
         }else if(name==='close_project'){
           if(vault)await vault.forget();
           hadSaved=false;
-          clear();
+          live=undefined;
           result='Снимок закрыт. Сохранённая копия на Mac удалена. Исходники на Ubuntu не изменены.';
         }else result=await accept(name==='check_connection'?'check':'share',abort,report);
       }else{
@@ -266,7 +251,7 @@ function createSessionClient(board,options={}){
         const current=await snapshot();
         abort.throwIfAborted();
         if(!current&&options.snapshotOnly)throw Error('Включён режим «Только снимок». Открой проект через open_project.');
-        if(!current&&expired)throw Error('Снимок закрыт или истёк. Прими новый через open_project или перейди к разовым запросам через close_project.');
+        if(!current&&hadSaved)throw Error('Снимок закрыт. Прими новый через open_project или перейди к разовым запросам через close_project.');
         event.rename((current?'Снимок · ':'Ubuntu · ')+describe(name,args));
         result=current?querySnapshot(current.files,name,args):await single(name,args,abort,report);
       }

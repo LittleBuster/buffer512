@@ -31,3 +31,67 @@ test('MCP log displays newest start first, breaks ties by insertion and follows 
   render([]);
   assert.ok(map.mcpTable.hidden);
 });
+
+test('MCP is the initial tab',()=>{
+  assert.match(html,/<nav[^>]*>\s*<button id="mcpTab" aria-pressed="true"/);
+  assert.match(html,/<section id="mcpPanel" aria-labelledby="mcpTab">/);
+  assert.ok(html.includes("switchTo('mcp');"));
+});
+
+test('MCP defaults to all permissions and offers independent control of each group',async()=>{
+  const {indexTools}=require('./index-tools.cjs');
+  const {analysisTools}=require('./analysis-tools.cjs');
+  const {editTools}=require('./edit-tools.cjs');
+  const {memoryTools,memoryReadOnly}=require('./memory-tools.cjs');
+  const {allTools}=require('./dev-tools.cjs');
+  const {gitTools,gitReadOnly}=require('./git-tools.cjs');
+  const {changeTools,sessionChanges,tools,sessionTools}=require('./mcp-tools.cjs');
+  const groups={
+    mcpAutoSession:[...sessionTools,{name:'transfer_stats'}],mcpSnapshotOnly:tools,
+    mcpAutoIndex:[...indexTools,...analysisTools,...memoryTools.filter(t=>memoryReadOnly(t.name))],
+    mcpAutoEdit:[...changeTools,...sessionChanges,...editTools,...memoryTools.filter(t=>!memoryReadOnly(t.name))],
+    mcpAutoGit:gitTools.filter(t=>gitReadOnly(t.name)),
+    mcpAutoGitWrite:gitTools.filter(t=>!gitReadOnly(t.name))
+  };
+  const path='C:\\Программы\\Буфер 512.exe';
+  const map={},lookup=id=>map[id]??={};
+  const ids=Object.keys(groups);
+  assert.deepEqual([...Object.values(groups).flat().map(t=>t.name),'batch_query'].sort(),allTools.map(t=>t.name).sort());
+  const fields=[...html.matchAll(/<input id="(mcp\w+)" type="checkbox"([^>]*)>/g)];
+  assert.deepEqual(fields.map(m=>m[1]).sort(),[...ids].sort());
+  for(const [,id,attrs] of fields)lookup(id).checked=/\bchecked\b/.test(attrs);
+  lookup('mcpHelp').showModal=()=>{};
+  const body=html.slice(html.indexOf('const mcpPermissions='),html.indexOf("$('mcpButton').onclick"));
+  const noop=()=>{};
+  const open=new Function('$','request','lockMcp','showMcpViewer','showMcpStorage',body+'\nreturn loadMcp;')
+    (lookup,async()=>({path}),noop,noop,noop);
+  await open(true);
+  assert.ok(ids.every(id=>lookup(id).checked));
+  const config=()=>lookup('mcpConfig').textContent;
+  assert.match(config(),/^default_tools_approval_mode = "approve"$/m);
+  assert.ok(config().includes('command = '+JSON.stringify(path)));
+  assert.doesNotMatch(config(),/\.tools\./);
+  for(let mask=0;mask<2**ids.length;mask++){
+    ids.forEach((id,i)=>{lookup(id).checked=!!(mask&(1<<i))});
+    const selected=ids.filter(id=>lookup(id).checked);
+    lookup(ids[0]).onchange();
+    const text=config();
+    const flags=['--mcp'];
+    if(selected.includes('mcpSnapshotOnly'))flags.push('--snapshot-only');
+    if(selected.includes('mcpAutoEdit'))flags.push('--session-edits');
+    assert.ok(text.includes('args = '+JSON.stringify(flags)+'\n'));
+    const full=selected.length===ids.length;
+    assert.ok(text.includes('default_tools_approval_mode = "'+(full?'approve':'prompt')+'"'));
+    const approved=[...text.matchAll(/\[mcp_servers\.buffer512\.tools\.(\w+)\]\napproval_mode = "approve"/g)].map(m=>m[1]).sort();
+    const expected=full?[]:selected.flatMap(id=>groups[id].map(t=>t.name));
+    if(!full&&selected.includes('mcpAutoIndex')&&selected.includes('mcpAutoGit'))expected.push('batch_query');
+    expected.sort();
+    assert.deepEqual(approved,expected);
+  }
+  lookup('mcpAutoGitWrite').checked=false;
+  lookup('mcpAutoGitWrite').onchange();
+  await open(true);
+  assert.match(config(),/\.tools\.git_review\]/);
+  assert.doesNotMatch(config(),/\.tools\.git_(push|commit|rebase)\]/);
+  assert.match(config(),/^default_tools_approval_mode = "prompt"$/m);
+});

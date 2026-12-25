@@ -3,27 +3,26 @@
 // local root and a fresh public key. Reading a snapshot never creates a grant.
 const {randomBytes,generateKeyPairSync,createPublicKey,createHash,sign,verify}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
-const {validateChange}=require('./mcp-tools.cjs');
+const {hasResult,summaryFor,allowed}=require('./dev-tools.cjs');
+const {cacheKey,makeCache,createMeter,encodeResult,decodeResult}=require('./session-transfer.cjs');
+const {createOperations,operationError}=require('./session-operations.cjs');
 const {decode,exchange,stop}=require('./mcp-link.cjs');
 const nonce=()=>randomBytes(12).toString('base64url');
 const valid=s=>typeof s==='string'&&/^[-_A-Za-z0-9]{16}$/.test(s);
 const code=(id,key)=>String(createHash('sha256').update('B512 edits 1 '+id+' '+key)
   .digest().readUInt32BE(0)%100000000).padStart(8,'0');
-const message=(id,q)=>Buffer.from(JSON.stringify(['B512 edits 1',id,q.n,q.nonce,q.name,q.args]));
-const expired='Сессия правок истекла. Открой новую на Ubuntu.';
+const message=(id,q)=>Buffer.from(JSON.stringify(['B512 edits 1',id,q.n,q.nonce,q.name,q.args,...(q.base?[q.base]:[])]));
 const invalid=()=>Error('Подпись или номер правки не совпадает. Сессия закрыта.');
-const ttl=timing=>timing.editTTL??1800000;
-const startHint='На Ubuntu выбери папку и нажми «Сессия правок», затем вызови start_edit_session.';
+const modes=new Map([['mcpEnableEdits','edits'],['mcpEnableIndex','index'],['mcpEnableBoth','both']]);
+const startHint='На Ubuntu выбери папку и нажми «Сессия MCP», затем вызови start_edit_session.';
 const uncertain='Статус правки не получен. Проверь файл на Ubuntu перед повтором.';
 
 function createEditClient(board,{store,timing={}}){
-  let grant,timer;
+  let grant;
   function clear(){
-    clearTimeout(timer);
     grant=undefined;
   }
   async function start(abort,report){
-    if(grant)throw Error('Сначала заверши предыдущую сессию правок через end_edit_session.');
     report(startHint);
     const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??75000)]);
     const deadline=Date.now()+(timing.invite??45000);
@@ -31,68 +30,89 @@ function createEditClient(board,{store,timing={}}){
     do{
       signal.throwIfAborted();
       const m=/^B512 EDIT ([-_A-Za-z0-9]{16})$/.exec((await board.read(512)).trim());
-      if(m){id=m[1];break}
+      if(m&&m[1]!==grant?.id){id=m[1];break}
       await pause(timing.invitePoll??180,undefined,{signal});
     }while(Date.now()<deadline);
-    if(!id)throw Error(startHint);
+    if(!id)throw Error(grant?'Сессия уже открыта. Заверши её через end_edit_session.':startHint);
+    clear();
     const {publicKey,privateKey}=generateKeyPairSync('ed25519');
     const key=publicKey.export({format:'der',type:'spki'}).toString('base64url');
     await exchange({id,board,signal,timing,store,platform:'darwin'},'E512',JSON.stringify({v:1,key}));
-    grant={id,privateKey,n:0,expires:Date.now()+ttl(timing)};
-    timer=setTimeout(clear,ttl(timing));
-    timer.unref?.();
-    return 'Код сверки '+code(id,key)+'. Сравни его с Ubuntu, проверь папку и один раз разреши правки там. '+
-      'Дальше изменения и удаления выполняются без отдельных подтверждений. Корзина проекта — .buffer512-trash.';
+    grant={id,privateKey,n:0,cache:makeCache(),meter:createMeter()};
+    return 'Код сверки '+code(id,key)+'. Сравни его с Ubuntu, проверь папку, выбери режим и нажми «Разрешить». '+
+      'Операции выбранного режима разрешены до завершения сессии. С индексом вызови project_context для чтения памяти проекта.';
   }
   async function call(name,args,abort,report,event){
-    const ending=name==='end_edit_session';
+    const ending=name==='end_edit_session',reading=hasResult(name);
     if(ending||name==='start_edit_session'){
       if(!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).length)
         throw Error('Команда не принимает параметры.');
       if(!ending)return start(abort,report);
-    }else event.rename('Сессия · '+validateChange(name,args));
+    }else event.rename('Сессия · '+summaryFor(name,args));
     const s=grant;
     if(!s)throw Error(startHint);
-    if(Date.now()>=s.expires){clear();throw Error(expired)}
+    const key=cacheKey(name,args),previous=s.cache.get(key);
+    const before=name==='transfer_stats'?s.meter.snapshot():null;
     const q={v:1,n:s.n+1,nonce:nonce(),name,args};
+    if(previous)q.base=previous.digest;
     q.sig=sign(null,message(s.id,q),s.privateKey).toString('base64url');
     const data=JSON.stringify(q);
     if(Buffer.byteLength(data)>65536)throw Error('Размер запроса с параметрами больше 64 КиБ.');
     const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??230000)]);
-    const ctx={id:s.id,board,signal,timing:{wait:30000,...timing},store,platform:'darwin',op:'change',connected:true};
+    const ctx={id:s.id,board,signal,timing:{wait:reading?190000:30000,...timing},store,platform:'darwin',op:'change',connected:true,meter:s.meter};
     let sent=false,receipt;
     try{
       if((await board.read(512)).trim()==='B512 STOP '+s.id)throw Error('Сессия закрыта на Ubuntu.');
-      report(ending?'Завершаю правки…':'Ожидаю результат изменения на Ubuntu…');
+      report(ending?'Завершаю сессию…':reading?'Ожидаю результат запроса на Ubuntu…':'Ожидаю результат изменения на Ubuntu…');
       await exchange(ctx,'W512',data);
       sent=true;
       s.n=q.n;
-      receipt=decode(await exchange(ctx,'R512'),['nonce','status'],512);
-      if(receipt.nonce!==q.nonce||!(ending?['ended']:['applied','failed']).includes(receipt.status))throw invalid();
+      receipt=reading?decode(await exchange(ctx,'I512'),['nonce','status','result'],32768):
+        decode(await exchange(ctx,'R512'),['nonce','status'],512);
+      const statuses=ending?['ended']:reading?['ok','failed','denied']:['applied','failed','denied'];
+      if(receipt.nonce!==q.nonce||!statuses.includes(receipt.status))throw invalid();
     }catch(error){
       clear();
       if(signal.aborted)await stop(ctx);
-      if(sent)throw Error(uncertain);
-      throw Error('Сессия правок недоступна. Проверь её на Ubuntu. '+error.message);
+      if(sent)throw Error(reading?'Ответ потерян. Проверь журнал Ubuntu перед повтором запроса.':uncertain);
+      throw Error('Сессия MCP недоступна. Проверь её на Ubuntu. '+error.message);
     }
-    if(ending){clear();return 'Сессия правок завершена.'}
+    if(ending){clear();return 'Сессия MCP завершена.'}
+    if(receipt.status==='denied')throw Error('Режим на Ubuntu не разрешает эту операцию. Проверь настройки сессии MCP.');
+    if(reading){
+      if(receipt.status==='failed')throw Error(receipt.result?.error||'Ошибка запроса. Проверь журнал Ubuntu.');
+      if(before){
+        const {frames,bytes,...counts}=before;
+        event.rename('Статистика MCP · ↑ '+bytes+' Б · ↓ '+receipt.result.bytes+' Б · кэш '+counts.cacheHits+' · дельты '+counts.deltas);
+        return JSON.stringify({toUbuntu:{frames,bytes},fromUbuntu:receipt.result,...counts,...s.cache.info()});
+      }
+      const result=decodeResult(previous,receipt.result);
+      if(receipt.result?._b512)event.rename((receipt.result._b512==='same'?'Из кэша · ':'Только изменения · ')+summaryFor(name,args));
+      s.cache.put(key,result);
+      s.meter.record(q,receipt,result);
+      return JSON.stringify(result);
+    }
     if(receipt.status==='failed')throw Error('Изменение не выполнено. Проверь журнал и путь на Ubuntu.');
+    s.meter.record(q,receipt);
     return 'Изменение применено на Ubuntu. Для чтения изменений обнови снимок проекта.';
   }
   return {call,active:()=>!!grant,status:()=>grant?
-    'Ключ правок до '+new Date(grant.expires).toISOString()+'. Доступ действует только при включённой сессии Ubuntu.':
-    'Ключа правок нет.'};
+    'Ключ MCP действует до завершения сессии. Доступ возможен только при включённой сессии Ubuntu.':
+    'Ключа MCP нет.'};
 }
 
-function createEditGuest(board,{activity,store,prepareChange,projectIdentity,timing={}}){
+function createEditGuest(board,options){
+  const {activity,store,prepareChange,projectIdentity,createIndex,timing={}}=options;
+  const execute=createOperations(options);
   let active,state;
   function set(phase,message,request=''){
-    state={phase,message,request,preview:'',progress:0};
+    state={phase,message,request,preview:'',progress:0,...(phase==='editing'?{mode:active.mode,git:active.git}:{})};
   }
   function finish(ctx,phase,message){
     if(active!==ctx)return;
     clearTimeout(ctx.timer);
     ctx.controller.abort();
+    ctx.closed=ctx.index?.close().catch(()=>{});
     ctx.event?.finish(phase==='done'?'done':phase==='idle'?'cancelled':'error');
     active=undefined;
     set(phase,message);
@@ -100,7 +120,7 @@ function createEditGuest(board,{activity,store,prepareChange,projectIdentity,tim
   function launch(ctx,operation){
     ctx.task=operation(ctx).catch(async e=>{
       if(ctx!==active)return;
-      finish(ctx,'error',ctx.signal.aborted?expired:e.message);
+      finish(ctx,'error',e.message);
       await stop(ctx);
     });
   }
@@ -115,55 +135,74 @@ function createEditGuest(board,{activity,store,prepareChange,projectIdentity,tim
     if(publicKey.asymmetricKeyType!=='ed25519')throw invalid();
     if(active!==ctx)return;
     ctx.publicKey=publicKey;
-    set('confirmEdits','Сравни код с ответом Codex. При совпадении разреши правки только для выбранного проекта.',
+    set('confirmEdits','Сравни код с ответом Codex. При совпадении выбери права для этой папки.',
       'Код сверки '+code(ctx.id,key));
     ctx.timer=setTimeout(()=>finish(ctx,'error','Время сверки истекло.'),timing.review??120000);
     ctx.timer.unref?.();
   }
   async function serve(ctx){
-    const duration=ttl(timing);
-    ctx.expires=Date.now()+duration;
-    ctx.timer=setTimeout(()=>{
-      if(active===ctx)finish(ctx,'error',expired);
-    },duration);
-    ctx.timer.unref?.();
-    const until=new Date(ctx.expires).toLocaleTimeString('ru-RU');
-    const prefix='Правки разрешены до '+until+'. ';
-    set('editing',prefix+'Ожидаю подписанное изменение из Codex.');
+    const prefix=({edits:'Только правки',index:'Только индекс',both:'Индекс и правки'})[ctx.mode]+(ctx.git?' + Git':'')+' · ';
+    if(ctx.mode!=='edits'){
+      if(!createIndex)throw Error('Индекс недоступен. Обнови приложение Ubuntu.');
+      ctx.index=createIndex(ctx.root,{rootId:ctx.rootId,signal:ctx.signal});
+    }
+    set('editing',prefix+'Ожидаю запросы Codex до завершения сессии.');
     ctx.event.finish();
     ctx.connected=true;
+    ctx.cache=makeCache();
+    ctx.meter=createMeter();
     let last=0;
     while(active===ctx){
-      const q=decode(await exchange(ctx,'W512'),['n','nonce','name','args','sig'],65536);
+      const {frames,bytes}=ctx.meter.snapshot();
+      const q=decode(await exchange(ctx,'W512'),['n','nonce','name','args','sig'],65536,['base']);
       if(ctx!==active)return;
+      if('base' in q&&(typeof q.base!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(q.base)))throw invalid();
       if(q.n!==last+1||!valid(q.nonce)||typeof q.sig!=='string'||!/^[-_A-Za-z0-9]{86}$/.test(q.sig)||
         !verify(null,message(ctx.id,q),ctx.publicKey,Buffer.from(q.sig,'base64url')))throw invalid();
       last=q.n;
       const ending=q.name==='end_edit_session';
       if(ending&&(!q.args||Object.keys(q.args).length))throw invalid();
-      const summary=ending?'Завершение сессии правок':validateChange(q.name,q.args);
+      const reading=hasResult(q.name);
+      const summary=ending?'Завершение сессии MCP':summaryFor(q.name,q.args);
       ctx.event=activity.begin(summary);
       set('editing',prefix+summary);
-      let status=ending?'ended':'applied';
-      if(!ending){
+      let status=ending?'ended':reading?'ok':'applied', result=null;
+      if(!ending&&!allowed(ctx,q.name,q.args)){
+        status='denied';
+        ctx.event.finish('error');
+        set('editing',prefix+'Запрос отклонён. Проверь выбранный режим.');
+      }else if(!ending){
         try{
-          const plan=await prepareChange(ctx.root,q.name,q.args,{recoverable:true,rootId:ctx.rootId});
-          if(ctx!==active||Date.now()>=ctx.expires)return;
-          if((await board.read(512)).trim()==='B512 STOP '+ctx.id)throw Error('Запрос отменён.');
-          if(ctx!==active||Date.now()>=ctx.expires)return;
-          await plan.apply();
+          if(reading){
+            result=q.name==='transfer_stats'?{frames,bytes}:await execute(ctx,q.name,q.args);
+            if(ctx!==active)return;
+            if(Buffer.byteLength(JSON.stringify(result))>32000)throw Error('Слишком большой ответ. Сузь запрос.');
+            const key=cacheKey(q.name,q.args),previous=ctx.cache.get(key);
+            ctx.cache.put(key,result);
+            result=encodeResult(previous,q.base,result);
+          }else{
+            const plan=await prepareChange(ctx.root,q.name,q.args,{recoverable:true,rootId:ctx.rootId});
+            if(ctx!==active)return;
+            if((await board.read(512)).trim()==='B512 STOP '+ctx.id)throw Error('Запрос отменён.');
+            if(ctx!==active)return;
+            await plan.apply();
+            if(ctx===active)ctx.index?.invalidate([q.args.path,q.args.new_path].filter(Boolean));
+          }
+          if(ctx!==active)return;
           ctx.event.finish();
-          if(active!==ctx)return;
           set('editing',prefix+'Готово · '+summary);
         }catch(e){
           if(ctx!==active)return;
           status='failed';
+          if(reading)result={error:operationError(q.name,e)};
           ctx.event.finish('error');
           set('editing',prefix+e.message);
         }
       }
-      await exchange(ctx,'R512',JSON.stringify({v:1,nonce:q.nonce,status}));
-      if(ending){finish(ctx,'done','Сессия правок завершена.');return}
+      const payload={v:1,nonce:q.nonce,status};
+      if(reading)payload.result=result;
+      await exchange(ctx,reading?'I512':'R512',JSON.stringify(payload));
+      if(ending){finish(ctx,'done','Сессия MCP завершена.');return}
     }
   }
   async function handle({action,text}){
@@ -175,17 +214,22 @@ function createEditGuest(board,{activity,store,prepareChange,projectIdentity,tim
       const controller=new AbortController();
       active={id:nonce(),root:text,board,store,platform:'linux',op:'change',
         timing:{wait:120000,...timing},signal:controller.signal,controller,
-        event:activity.begin('Согласование сессии правок')};
+        event:activity.begin('Согласование сессии MCP')};
       set('pairing','Вызови start_edit_session в Codex, затем сравни код.');
       launch(active,pair);
-    }else if(ctx&&action==='mcpEnableEdits'&&state.phase==='confirmEdits'){
+    }else if(ctx&&state.phase==='confirmEdits'&&typeof action==='string'&&modes.has(action.replace(/Git$/,''))){
       clearTimeout(ctx.timer);
-      ctx.timing={wait:ttl(timing)+1000,...timing};
+      ctx.mode=modes.get(action.replace(/Git$/,''));
+      ctx.git=action.endsWith('Git');
+      // Only waiting for the next command is unbounded. Packet timeouts
+      // still apply as soon as the start frame arrives.
+      ctx.timing={...timing,wait:Infinity};
       launch(ctx,serve);
     }else if(action==='mcpCancel'){
       if(ctx){
-        finish(ctx,'idle','Правки остановлены.');
+        finish(ctx,'idle','Сессия остановлена.');
         await ctx.task;
+        await ctx.closed;
         if(ctx.invitation)await stop(ctx);
       }else set('idle','Сессия закрыта.');
     }

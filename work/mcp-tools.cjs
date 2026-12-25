@@ -20,8 +20,8 @@ const tools=[
     {symbol:{type:'string',pattern:symbolPattern},...search},['symbol'])
 ];
 const sessionTools=[
-  ['start_edit_session','Согласовать с Ubuntu право на 30 минут изменять и удалять файлы без отдельных подтверждений. Покажи пользователю код сверки. Только по просьбе пользователя.'],
-  ['end_edit_session','Завершить сессию правок на Ubuntu и отозвать локальный ключ.'],
+  ['start_edit_session','Согласовать доступ через «Сессия MCP» на Ubuntu. Покажи код сверки. Пользователь выбирает «Только правки», «Только индекс» или «Индекс и правки». Доступ до завершения сессии, правки и удаление без отдельных подтверждений. Только по просьбе пользователя.'],
+  ['end_edit_session','Завершить сессию MCP на Ubuntu и отозвать локальный ключ.'],
   ['project_status','Локальный статус снимка, приложения просмотра и время последнего ответа Ubuntu. Буфер не используется.'],
   ['check_connection','Проверяет ответ «Буфер 512» после нажатия «Проверить связь» на Ubuntu. Меняет общий буфер.'],
   ['open_project','Принимает показанный пользователю снимок из Ubuntu после «Поделиться снимком». Заменяет прежнюю подборку. Меняет общий буфер.'],
@@ -59,34 +59,58 @@ const changeLabel={
   create_file:'Создать файл',edit_file:'Заменить фрагмент в файле',rename_file:'Переименовать файл',
   delete_file:'Удалить файл',create_directory:'Создать папку',remove_directory:'Удалить пустую папку'
 };
-const fragment={type:'string',maxLength:32768};
-const changeTools=Object.entries(changeLabel).map(([name,label])=>{
+const sessionLabel={
+  copy_file:'Скопировать файл без перезаписи',append_file:'Дописать текст в конец файла',
+  edit_lines:'Изменить строки файла'
+};
+const fragment={type:'string',maxLength:32768,description:'Текст UTF-8 до 32 КиБ с переводами строк LF.'};
+const sha256=/^[0-9a-fA-F]{64}$/;
+function changeTool(name,label,sessionOnly){
   const properties={path:{...pathArg,description:'Относительный путь в выбранной папке Ubuntu.'}};
   if(name==='create_file')properties.content=fragment;
+  if(name==='append_file')properties.content={...fragment,minLength:1};
   if(name==='edit_file')Object.assign(properties,{old_text:{...fragment,minLength:1},new_text:fragment});
-  if(name==='rename_file')properties.new_path=properties.path;
-  return {name,description:label+' на Ubuntu. В разрешённой сессии правок применяется сразу, в разовом режиме через «Принять правку» и подтверждение. '+
+  if(name==='rename_file'||name==='copy_file')properties.new_path=properties.path;
+  if(name==='edit_lines')Object.assign(properties,{
+    start_line:range(10000000),end_line:{...range(10000000),minimum:0},new_text:fragment,
+    expected_sha256:{type:'string',pattern:sha256.source,
+      description:'SHA-256 всего исходного текста UTF-8 без BOM с CRLF → LF. Возьми sha256 из read_source или file_info.'}
+  });
+  const mode=sessionOnly?'Только в сессии MCP с правом записи. ':
+    'В сессии MCP с правом записи применяется сразу, в разовом режиме через «Принять правку» и подтверждение. ';
+  return {name,description:label+' на Ubuntu. '+mode+
     (name==='edit_file'?'old_text должен встретиться ровно один раз. ':'')+
+    (name==='edit_lines'?'Границы с 1 включительно. Пустой new_text удаляет диапазон. При end_line = start_line − 1 вставляет перед строкой, включая позицию после последней строки. ':'')+
     'Изменяет диск. Снимок на компьютере не обновляется. При обрыве проверь результат вручную перед повтором.',
     inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false},
-    annotations:{readOnlyHint:false,destructiveHint:!name.startsWith('create_'),idempotentHint:false,openWorldHint:true}};
-});
+    annotations:{readOnlyHint:false,destructiveHint:!name.startsWith('create_')&&name!=='copy_file',idempotentHint:false,openWorldHint:true}};
+}
+const changeTools=Object.entries(changeLabel).map(([name,label])=>changeTool(name,label,false));
+const sessionChanges=Object.entries(sessionLabel).map(([name,label])=>changeTool(name,label,true));
+const allChanges=[...changeTools,...sessionChanges];
 function validateChange(name,args){
-  const spec=changeTools.find(t=>t.name===name)?.inputSchema;
+  const spec=allChanges.find(t=>t.name===name)?.inputSchema;
   if(!spec||!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).length!==spec.required.length)
     throw Error('Некорректные параметры правки.');
   for(const field of spec.required){
     if(!Object.hasOwn(args,field))throw Error('Не хватает параметров правки.');
-    const value=args[field];
+    const value=args[field],rule=spec.properties[field];
     if(field==='path'||field==='new_path'){
       if(!text(value,1024)||Buffer.byteLength(value)>1024||/[\\:]/.test(value)||
-          value.split('/').some(s=>!s||s.startsWith('.')))throw Error('Нужен относительный путь внутри проекта.');
+          value.split('/').some((s,i)=>i>=32||!s||s.startsWith('.')||Buffer.byteLength(s)>255))
+        throw Error('Нужен относительный путь внутри проекта.');
+    }else if(rule.type==='integer'){
+      if(!Number.isSafeInteger(value)||value<rule.minimum||value>rule.maximum)throw Error('Проверь номер строки.');
+    }else if(field==='expected_sha256'){
+      if(typeof value!=='string'||!sha256.test(value))throw Error('Укажи SHA-256 исходного текста из 64 шестнадцатеричных цифр.');
     }else if(typeof value!=='string'||!value.isWellFormed()||Buffer.byteLength(value)>32768||
-      (field==='old_text'&&!value)||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value.replace(/[\n\t]/g,'')))
+      (rule.minLength&&!value)||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value.replace(/[\n\t]/g,'')))
       throw Error('Укажи текст UTF-8 до 32 КиБ с переводами строк LF.');
   }
-  if(args.path===args.new_path||name==='edit_file'&&args.old_text===args.new_text)
+  if(name==='edit_lines'&&args.end_line<args.start_line-1)throw Error('Проверь диапазон строк.');
+  if(args.path===args.new_path||name==='edit_file'&&args.old_text===args.new_text||
+     name==='edit_lines'&&args.end_line===args.start_line-1&&!args.new_text)
     throw Error('В запросе нет изменений.');
-  return changeLabel[name]+' «'+args.path+'»'+(args.new_path?' → «'+args.new_path+'»':'');
+  return (changeLabel[name]??sessionLabel[name])+' «'+args.path+'»'+(args.new_path?' → «'+args.new_path+'»':'');
 }
-module.exports={tools,sessionTools,changeTools,validate,validateChange};
+module.exports={tools,sessionTools,changeTools,sessionChanges,validate,validateChange};

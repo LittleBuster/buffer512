@@ -5,7 +5,7 @@ const fs=require('node:fs/promises');
 const {O_WRONLY,O_CREAT,O_EXCL,O_NOFOLLOW,O_RDONLY,O_DIRECTORY}=require('node:fs').constants;
 const {type}=require('node:os');
 const {join}=require('node:path');
-const {randomUUID}=require('node:crypto');
+const {createHash,randomUUID}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const {checkedRoot,relativeParts,isSource,sourceText,openEntry,readSource}=require('./project.cjs');
 
@@ -35,6 +35,30 @@ function replacement(before,oldText,newText){
   check(oldText!==newText,'Новый фрагмент совпадает с исходным.');
   // Slicing keeps $&, $1 and similar replacement characters literal.
   return textFor(before.slice(0,pos)+newText+before.slice(pos+oldText.length));
+}
+function replaceLines(before,start,end,text,expected){
+  // The index hashes readSource() text. Keep original bytes for untouched
+  // lines, the backup and the second inspection, including CRLF separators.
+  const hash=createHash('sha256').update(before.replaceAll('\r\n','\n')).digest('hex');
+  check(typeof expected==='string'&&expected.toLowerCase()===hash,
+    'SHA-256 файла не совпадает. Запроси актуальную версию перед правкой.');
+  const offsets=[0];
+  for(let i=0;i<before.length;i++)if(before[i]==='\n')offsets.push(i+1);
+  if(offsets.at(-1)!==before.length)offsets.push(before.length);
+  // The final offset also permits insertion after the last physical line.
+  check(Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=1&&
+    end>=start-1&&end<offsets.length,'Проверь диапазон строк.');
+  const from=offsets[start-1],to=offsets[end];
+  let block=textFor(text).replaceAll('\r\n','\n');
+  if(block){
+    if(from>0&&before[from-1]!=='\n')block='\n'+block;
+    if((to<before.length||before.endsWith('\n'))&&!block.endsWith('\n'))block+='\n';
+    const eol=before.slice(from,to).match(/\r?\n/)?.[0]??before.match(/\r?\n/)?.[0];
+    if(eol==='\r\n')block=block.replaceAll('\n',eol);
+  }
+  const result=textFor(before.slice(0,from)+block+before.slice(to));
+  check(result!==before,'В запросе нет изменений.');
+  return result;
 }
 async function absent(target){
   try{await fs.lstat(target)}catch(e){if(e.code==='ENOENT')return;throw e}
@@ -103,6 +127,10 @@ async function inspect(folder,source,destination,directory,creating,rootId,visit
     const target=await locate(source);
     const dest=destination?await locate(destination):null;
     let entry,before;
+    if(creating==='either'){
+      // Only a missing leaf may be created. Its existing parent is pinned.
+      creating=await metadata(target.path).then(()=>false,e=>{if(e.code==='ENOENT')return true;throw e});
+    }
     if(creating)await absent(target.path);
     else{
       entry=await pin(target.parent,target.leaf,directory);
@@ -176,6 +204,7 @@ async function saveOriginal({root,pin,recheck,snapshot},parts){
       try{await fd.sync()}finally{await fd.close()}
     }
     await recheck();
+    return stamp;
   }catch(e){
     if(e instanceof ChangeError)throw e;
     throw new ChangeError(backupError);
@@ -200,14 +229,15 @@ async function moveFile(source,dest,approved){
 // Write and sync the complete contents before exposing the new name. Recheck
 // the approved source immediately before replacing it and never clobber a
 // concurrent creation. Failed staging leaves the original intact.
-async function writeFile({target,entry,recheck},text){
+async function writeFile({target,entry,recheck},text,mode){
   const temp=join(target.parent.anchor,'.b512-'+randomUUID());
   const file=await fs.open(temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0o600);
   let staged;
   try{
     staged=await file.stat({bigint:true});
+    const stagedId=identity(staged);
     await file.writeFile(text,'utf8');
-    if(entry)await file.chmod(entry.stat.mode&0o777);
+    if(entry||mode!==undefined)await file.chmod(mode??(entry.stat.mode&0o777));
     await file.sync();
     const current=await metadata(temp);
     check(same(current,staged)&&current.nlink===1n,changed);
@@ -216,6 +246,7 @@ async function writeFile({target,entry,recheck},text){
       await fs.rename(temp,target.path);
       staged=null;
     }else await fs.link(temp,target.path);
+    return stagedId;
   }finally{
     await file.close();
     if(staged&&same(await metadata(temp),staged))await fs.unlink(temp);
@@ -239,18 +270,27 @@ async function prepareChange(root,name,args,options){
     const recoverable=options!==undefined;
     const rootId=options?.rootId;
     if(recoverable)check(options?.recoverable===true&&typeof rootId==='string'&&rootId.length>0,changed);
-    check(['create_file','edit_file','delete_file','rename_file','create_directory','remove_directory'].includes(name));
-    const {path,new_path:newPath,content,old_text:oldText,new_text:newText}=args;
+    const sessionOnly=['copy_file','append_file','edit_lines'].includes(name);
+    check(sessionOnly?recoverable:
+      ['create_file','edit_file','delete_file','rename_file','create_directory','remove_directory'].includes(name));
+    const {path,new_path:newPath,content,old_text:oldText,new_text:newText,
+      start_line:start,end_line:end,expected_sha256:hash}=args;
     const directory=name==='create_directory'||name==='remove_directory';
     const creating=name==='create_file'||name==='create_directory';
     const folder=checkedRoot(root);
     check(folder===root);
-    const source=partsFor(path,directory),dest=name==='rename_file'?partsFor(newPath):null;
+    const source=partsFor(path,directory);
+    const dest=name==='rename_file'||name==='copy_file'?partsFor(newPath):null;
     const inspectNow=visit=>inspect(folder,source,dest,directory,creating,rootId,visit);
     const approved=await inspectNow(({snapshot})=>snapshot);
     let after;
     if(name==='create_file')after=textFor(content);
     if(name==='edit_file')after=replacement(approved.before,oldText,newText);
+    if(name==='append_file'){
+      check(textFor(content).length>0,'Нужен непустой текст для добавления.');
+      after=textFor(approved.before+content);
+    }
+    if(name==='edit_lines')after=replaceLines(approved.before,start,end,newText,hash);
     let used=false;
     async function apply(){
       check(!used,'Этот запрос уже использован.');
@@ -259,9 +299,13 @@ async function prepareChange(root,name,args,options){
         await inspectNow(async context=>{
           const {snapshot,target,entry,dest}=context;
           check(isDeepStrictEqual(snapshot,approved),changed);
-          if(recoverable&&(name==='edit_file'||name==='delete_file'))await saveOriginal(context,source);
+          if(recoverable&&['edit_file','append_file','edit_lines','delete_file'].includes(name))
+            await saveOriginal(context,source);
           switch(name){
-            case 'create_file':case 'edit_file':await writeFile(context,after);break;
+            case 'create_file':case 'edit_file':case 'append_file':case 'edit_lines':
+              await writeFile(context,after);break;
+            case 'copy_file':
+              await writeFile({target:dest,recheck:context.recheck},snapshot.before);break;
             case 'delete_file':await fs.unlink(target.path);break;
             case 'rename_file':await moveFile(target.path,dest.path,entry.version);break;
             case 'create_directory':await fs.mkdir(target.path,{mode:0o700});break;
@@ -273,10 +317,79 @@ async function prepareChange(root,name,args,options){
         throw Error('Не удалось применить изменение. Проверь путь и права доступа, затем повтори просмотр.');
       }
     }
-    return Object.freeze({preview:preview(name,path,newPath,approved.before,after),apply});
+    return Object.freeze({preview:sessionOnly?'':preview(name,path,newPath,approved.before,after),apply});
   }catch(e){
     if(e instanceof ChangeError)throw e;
     throw Error(unavailable);
   }
 }
-module.exports={prepareChange,projectIdentity};
+// Multi-file operations hold no descriptors across collection of a plan.
+// Compare parent identities (their mtimes change when staging siblings) and
+// the exact bytes and version of each leaf before every mutation.
+function editState(path,{entry,snapshot}){
+  const parents=entry?snapshot.versions.slice(0,-1):snapshot.versions;
+  return {path,content:snapshot.before??null,mode:entry?entry.stat.mode&0o777:null,
+    parents:parents.map(identity),id:entry?identity(entry.version):null,version:entry?.version??null};
+}
+async function readEditState(root,path,rootId){
+  try{
+    check(typeof rootId==='string'&&rootId&&checkedRoot(root)===root);
+    return await inspect(root,partsFor(path),null,false,'either',rootId,ctx=>editState(path,ctx));
+  }catch(e){if(e instanceof ChangeError)throw e;throw new ChangeError(unavailable)}
+}
+async function applyEditBatch(root,changes,{rootId,signal}={}){
+  const done=[],versions=Object.create(null);
+  async function visit(state,undo,fn){
+    const parts=partsFor(state.path);
+    return inspect(root,parts,null,false,state.content===null,rootId,ctx=>{
+      const current=editState(state.path,ctx);
+      check(current.content===state.content&&current.mode===state.mode&&current.id===state.id&&
+        isDeepStrictEqual(current.parents,state.parents)&&
+        (undo||isDeepStrictEqual(current.version,state.version)),changed);
+      if(!undo)signal?.throwIfAborted();
+      return fn(ctx,parts);
+    });
+  }
+  async function apply({state,content,mode},undo){
+    return visit(state,undo,async ctx=>{
+      let id=null;
+      if(content===null)await fs.unlink(ctx.target.path);
+      else id=await writeFile(ctx,content,mode);
+      if(!undo)done.push({state:{path:state.path,parents:state.parents,id,content,mode},
+        content:state.content,mode:state.mode});
+    });
+  }
+  try{
+    check(typeof rootId==='string'&&rootId&&checkedRoot(root)===root);
+    check(Array.isArray(changes)&&changes.length<=64,'За одну операцию можно изменить до 64 файлов.');
+    const paths=new Set(),pending=[];
+    for(const {state,content,mode:requested} of changes){
+      check(!paths.has(state.path),'Путь повторяется в наборе изменений.');
+      paths.add(state.path);
+      const mode=content===null?null:requested??state.mode??0o600;
+      if(content!==null){
+        textFor(content);
+        check(Number.isInteger(mode)&&mode>=0&&mode<=0o777);
+      }
+      await visit(state,false,()=>{});
+      if(state.content!==content||mode!==state.mode)pending.push({state,content,mode});
+    }
+    // Secure all backups before the first write. If capacity or permissions
+    // fail, no source path is touched.
+    for(const {state} of pending)if(state.content!==null)
+      versions[state.path]=await visit(state,false,saveOriginal);
+    for(const row of pending)await apply(row,false);
+    signal?.throwIfAborted();
+    return {versions};
+  }catch(e){
+    let failed=false;
+    for(const row of done.reverse()){
+      try{await apply(row,true)}catch{failed=true}
+    }
+    if(failed)throw new ChangeError('Откат неполный. Проверь файлы на Ubuntu и копии в .buffer512-trash.');
+    if(signal?.aborted)throw new ChangeError('Операция отменена.');
+    if(e instanceof ChangeError)throw e;
+    throw new ChangeError('Изменения не применены. Проверь доступ к файлам.');
+  }
+}
+module.exports={prepareChange,projectIdentity,readEditState,applyEditBatch,ChangeError};

@@ -62,8 +62,9 @@ test('Review is local, immutable, bounded to one user approval. Repeated reads d
   assert.equal(f.board.reads,0);
   assert.equal(f.frames.length,0);
   await f.send('mcpShare');
-  assert.match(await f.call('open_project'),/30 минут/);
+  assert.match(await f.call('open_project'),/до закрытия проекта/);
   const done=await f.wait('done');
+  assert.match(done.message,/в памяти MCP/);
   assert.equal(done.preview,'');
   assert.equal(done.saved,false);
   assert.ok(!f.guest.busy());
@@ -100,7 +101,9 @@ test('Persistent snapshot survives a new MCP process, respects GUI forget, close
   assert.match(await second('list_files'),/src\/a.c/);
   assert.match(await second('close_project'),/удалена/);
   assert.equal(f.data.stored,null);
+  assert.match(await f.call('project_status'),/Активного снимка нет/);
   await assert.rejects(f.call('list_files'),/закрыт/);
+  await assert.rejects(f.call('read_file',{path:'src/a.c'}),/закрыт/);
   assert.equal(f.board.reads,reads);
 });
 
@@ -153,19 +156,34 @@ test('Guest cancel and review timeout discard files with no publication',async t
   assert.match(f.board.text,/^B512 STOP/);
 });
 
-test('Expired snapshots and --snapshot-only never fall through to a clipboard request',async t=>{
-  const f=fixture(t,{snapshotOnly:true,timing:{ttl:80}});
+test('In-memory snapshot survives a year, stays private to this process and can be replaced or closed',async t=>{
+  const f=fixture(t,{snapshotOnly:true});
   await assert.rejects(f.call('list_files'),/Только снимок/);
   assert.equal(f.board.reads,0);
   await f.review();
   await f.send('mcpShare');
   await f.call('open_project');
   await f.wait('done');
-  await pause(110);
   const reads=f.board.reads;
-  await assert.rejects(f.call('grep',{query:'init'}),/Только снимок/);
+  const now=Date.now;
+  t.mock.method(Date,'now',()=>now()+365*24*60*60*1000);
+  assert.match(await f.call('project_status'),/в памяти MCP/);
+  assert.match(await f.call('grep',{query:'init'}),/src\/a\.c:1/);
+  await assert.rejects(f.client()('list_files'),/Только снимок/);
+  assert.equal(f.data.stored,null);
   assert.equal(f.board.reads,reads);
+  f.data.files=[['src/b.c','void changed() {}']];
+  await f.review();
+  await f.send('mcpShare');
+  await f.call('open_project');
+  await f.wait('done');
+  const afterReplacement=f.board.reads;
+  assert.match(await f.call('list_files'),/src\/b\.c/);
+  await assert.rejects(f.call('read_file',{path:'src/a.c'}),/отсутствует/);
+  await f.call('close_project');
+  await assert.rejects(f.call('list_files'),/Только снимок/);
   assert.match(await f.call('project_status'),/Активного снимка нет/);
+  assert.equal(f.board.reads,afterReplacement);
 });
 
 test('Untrusted or corrupt saved paths are rejected. No raw errors, probes or query text in log',async t=>{

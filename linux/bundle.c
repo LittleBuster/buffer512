@@ -37,7 +37,15 @@ GdkPixbuf *bridge_icon(void) {
 void bundle_cleanup(void) {
     if (node_path) g_unlink(node_path);
     if (script_path) g_unlink(script_path);
-    if (run_dir) g_rmdir(run_dir);
+    if (run_dir) {
+        // The guest may have been stopped in the middle of extraction.
+        const char *names[] = { "clangd", "clangd.part", "clang-format", "clang-format.part" };
+        for (guint i = 0; i < G_N_ELEMENTS(names); ++i) {
+            g_autofree char *path = g_build_filename(run_dir, names[i], NULL);
+            g_unlink(path);
+        }
+        g_rmdir(run_dir);
+    }
     g_clear_pointer(&node_path, g_free);
     g_clear_pointer(&script_path, g_free);
     g_clear_pointer(&run_dir, g_free);

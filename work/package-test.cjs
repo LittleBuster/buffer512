@@ -28,7 +28,12 @@ const [handshake,discovery]=rpc.trim().split('\n').map(s=>JSON.parse(s));
 assert.equal(handshake.result.serverInfo.version,version);
 assert.deepEqual(discovery.result.tools.map(t=>t.name),['list_files','read_file','grep','find_symbol',
   'start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project',
-  'create_file','edit_file','rename_file','delete_file','create_directory','remove_directory']);
+  'create_file','edit_file','rename_file','delete_file','create_directory','remove_directory',
+  'project_summary','project_tree','file_outline','get_function','get_struct','get_callers','get_callees',
+  'get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
+  'copy_file','append_file','edit_lines',...require('./git-tools.cjs').gitTools.map(t=>t.name),
+  ...require('./dev-tools.cjs').extraTools.map(t=>t.name)]);
+assert.equal(new Set(discovery.result.tools.map(t=>t.name)).size,84);
 const localRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only'],{input,encoding:'utf8',timeout:12000});
 assert.equal(localRpc,rpc);
 const editsRpc=execFileSync(path.join(root,'MacOS','Clip512'),['--mcp','--snapshot-only','--session-edits'],{input,encoding:'utf8',timeout:12000});
@@ -36,7 +41,7 @@ assert.equal(editsRpc,rpc);
 const viewer=JSON.parse(execFileSync(path.join(root,'MacOS','Clip512'),['--viewer-status'],{encoding:'utf8',timeout:10000}));
 assert.ok(['detected','not_seen','unknown'].includes(viewer.viewer));
 execFileSync(process.execPath,[path.join(work,'../scripts/test-mcp-stdio.cjs'),
-  path.join(root,'MacOS','node'),path.join(root,'Resources','clip512.cjs')],{stdio:'inherit',timeout:45000});
+  path.join(root,'MacOS','node'),path.join(root,'Resources','clip512.cjs')],{stdio:'inherit',timeout:115000});
 assert.equal(execFileSync('plutil',['-extract','CFBundleShortVersionString','raw','-o','-',path.join(root,'Info.plist')],{encoding:'utf8'}).trim(),version);
 assert.ok(fs.statSync(path.join(root,'Resources','Licenses','Node.js.txt')).size>1000);
 const board=path.join(temp,'board');
@@ -83,7 +88,16 @@ async function checkScopedServer(){
    console.log('Scoped MCP, native helper bridge and activity file OK');
  }finally{child.stdin.end()}
 }
-for(const [cmd,prog] of Object.entries({pbpaste:'/usr/bin/head -c 500 "$BOARD"',pbcopy:'/bin/cat > "$BOARD.tmp" && /bin/mv "$BOARD.tmp" "$BOARD"',xclip:'case "$*" in *-o) /bin/cat "$BOARD";; *) /bin/cat > "$BOARD.tmp" && /bin/mv "$BOARD.tmp" "$BOARD";; esac'})){
+// Record frames at write time. Sampling the clipboard between two state
+// requests can see the previous raw copy or miss a short-lived frame.
+const sizes=board+'.sizes';
+const writeBoard=`/bin/cat > "$BOARD.tmp.$$" || exit 1
+if [ -f "$BOARD.sizes" ]; then
+  /usr/bin/wc -c < "$BOARD.tmp.$$" >> "$BOARD.sizes" || exit 1
+fi
+/bin/mv "$BOARD.tmp.$$" "$BOARD"`;
+for(const [cmd,prog] of Object.entries({pbpaste:'/usr/bin/head -c 500 "$BOARD"',pbcopy:writeBoard,
+  xclip:'case "$*" in *-o) /bin/cat "$BOARD";; *) '+writeBoard+';; esac'})){
  fs.writeFileSync(path.join(temp,cmd),'#!/bin/sh\n'+prog+'\n',{mode:0o700});
 }
 function start(node, file, backend){
@@ -131,11 +145,11 @@ function start(node, file, backend){
    console.log('Packaged calibration using two independent processes',ma.profile);
    const sample=fs.readFileSync(path.join(work,'protocol.cjs'),'utf8')+'\u2028\u2029\r\n"Привет! 👋🏻"\t🌏\n</script>\n';
    for(const [sender,receiver,text] of [[b,a,sample],[a,b,'Принято!\n'+sample.slice(0,2000)]]){
+    fs.writeFileSync(sizes,'');
     assert.equal((await receiver.run('receive')).phase,'receiving');
     assert.equal((await sender.run('send',text)).phase,'sending');
     for(let i=0;i<200;i++){
      await wait(60);
-     assert.ok(fs.statSync(board).size<=(sender===a?4096:500));
      const result=await receiver.run('state');
      if(result.phase==='error')throw Error(result.message);
      if(result.phase==='done')break;
@@ -144,6 +158,11 @@ function start(node, file, backend){
     assert.equal(result.phase,'done');
     assert.equal(result.text,text);
     assert.equal((await sender.run('state')).phase,'done');
+    const written=fs.readFileSync(sizes,'utf8').trim().split(/\s+/).map(Number);
+    fs.unlinkSync(sizes);
+    const limit=sender===a?4096:500;
+    assert.ok(written.length>=2*result.total+3,'missing data, acknowledgements or handshake');
+    for(const bytes of written)assert.ok(bytes>0&&bytes<=limit,`frame of ${bytes} bytes exceeds ${limit}`);
     await receiver.run('copy',result.text);
     assert.equal(fs.readFileSync(board,'utf8'),text);
     console.log('Checked',Buffer.byteLength(text),'bytes in',result.total,'frames via mock board and two real Node processes');

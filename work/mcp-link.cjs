@@ -10,12 +10,13 @@ const maxText=32768;
 const maxRequest=4096;
 const invalid=()=>Error('Некорректное сообщение MCP. Начни новый запрос.');
 const active=['waiting','request','loading','preview','sending'];
-function decode(text,fields,max){
+function decode(text,fields,max,optional=[]){
   if(typeof text!=='string'||Buffer.byteLength(text)>max)throw invalid();
   let obj;
   try {obj=JSON.parse(text)}catch{throw invalid()}
   if(!obj||Object.getPrototypeOf(obj)!==Object.prototype||obj.v!==1||
-    Object.keys(obj).length!==fields.length+1||!fields.every(f=>Object.hasOwn(obj,f)))throw invalid();
+    Object.keys(obj).some(k=>k!=='v'&&!fields.includes(k)&&!optional.includes(k))||
+    !fields.every(f=>Object.hasOwn(obj,f)))throw invalid();
   return obj;
 }
 
@@ -43,6 +44,7 @@ function channel(board,tag,id,signal,ctx){
       if(Buffer.byteLength(line)>512)throw invalid();
       if(tag==='W512'&&frame.startsWith('C512 A '))ctx.lastAck=line;
       await board.write(line);
+      ctx.meter?.write(line);
     }
   };
 }
@@ -57,7 +59,7 @@ async function exchange(ctx,tag,sendText){
       if(profile)for(const d of [profile.up,profile.down])d.packet=Math.min(512,d.packet);
       return profile;
     }},
-    receiveLimit:tag==='Q512'?maxRequest:tag==='W512'?65536:['E512','R512'].includes(tag)?512:
+    receiveLimit:tag==='Q512'?maxRequest:tag==='W512'?65536:tag==='I512'?32768:['E512','R512'].includes(tag)?512:
       (tag==='H512'||tag==='K512'||(tag==='J512'&&ctx.op==='check'))?512:200000
   });
   signal.throwIfAborted();
@@ -82,7 +84,7 @@ async function stop(ctx){
     try{
       const current=await ctx.board.read(512);
       if(current==='B512 READY '+ctx.id || (ctx.invitation && current===ctx.invitation) ||
-        (ctx.connected&&(ctx.op==='change'?/^[WR]512 /:ctx.op?/^[HJK]512 /:/^[QP]512 /).test(current)))
+        (ctx.connected&&(ctx.op==='change'?/^[WRI]512 /:ctx.op?/^[HJK]512 /:/^[QP]512 /).test(current)))
         await ctx.board.write('B512 STOP '+ctx.id);
     }catch{}
   }

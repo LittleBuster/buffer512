@@ -18,6 +18,7 @@ if grep -Eq 'libnode|libicu|not found' "$tmp/runtime.libs"; then
     echo "Use a self-contained Node.js runtime from actions/setup-node." >&2
     exit 1
 fi
+python3 scripts/prepare-llvm.py "$tmp"
 
 node - "$tmp" <<'NODE'
 const fs = require('node:fs');
@@ -29,7 +30,8 @@ const jsonLicense = ['/usr/share/doc/libjson-c-dev/copyright',
                      '/usr/share/doc/libjson-c5/copyright'].find(name => fs.existsSync(name));
 if (!jsonLicense) throw Error('Install libjson-c-dev to build with the JSON-C license');
 fs.writeFileSync(join(tmp,'license'), 'Node.js ' + process.version + '\n' +
-    fs.readFileSync(license,'utf8') + '\n\nJSON-C\n' + fs.readFileSync(jsonLicense,'utf8') + '\n');
+    fs.readFileSync(license,'utf8') + '\n\nJSON-C\n' + fs.readFileSync(jsonLicense,'utf8') +
+    '\n\nLLVM (clangd and clang-format)\n' + fs.readFileSync(join(tmp,'llvm-licenses'),'utf8') + '\n');
 fs.writeFileSync(join(tmp,'runtime'), deflateSync(fs.readFileSync(process.execPath), {level: 9}));
 fs.writeFileSync(join(tmp,'script'), deflateSync(fs.readFileSync('outputs/clip512.cjs'), {level: 9}));
 fs.copyFileSync('assets/clip512.png', join(tmp,'icon'));
@@ -65,8 +67,10 @@ gcc -std=gnu11 -O2 -Wall -Wextra -Wformat=2 -Werror=format-security -D_FORTIFY_S
     "-DCLIP_VERSION=\"$version\"" "${cflags[@]}" linux/{main,ui,bundle,auth}.c "$tmp/resources.o" \
     "$json_lib" "${libs[@]}" -ldl -lm -o "$tmp/Clip512"
 strip --strip-unneeded "$tmp/Clip512"
+node scripts/pack-llvm.cjs "$tmp/Clip512" "$tmp"
 mv "$tmp/Clip512" "$out"
 printf 'Built %s\n' "$out"
+stat --format='%s bytes' "$out"
 
 # A second entry point exercises the actual widgets without adding test APIs to the release.
 if [[ ${1:-} == --test ]]; then

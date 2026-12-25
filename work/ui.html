@@ -65,7 +65,7 @@ dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
 #mcpHelp h2{font-size:18px}
 #mcpHelp pre{color:var(--mint);background:var(--bg);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;font:13px/1.4 var(--mono);user-select:text;margin:10px 0;max-height:22vh;overflow:auto}
 #mcpHelp label{display:flex;align-items:center;gap:8px;font-weight:550;cursor:pointer;margin-bottom:4px}
-#mcpSnapshotOnly,#mcpAutoEdit{accent-color:var(--mint);margin:0}
+#mcpHelp input[type=checkbox]{accent-color:var(--mint);margin:0}
 #mcpHelp .row{justify-content:space-between}
 #mcpHelp p,#mcpHelp ol{margin:0 0 10px;color:#c5cdd7}
 #mcpHelp ol{padding-left:22px}
@@ -162,9 +162,9 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <header>
 <h1 class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10h22l-5-5m5 17H5l5 5M5 15v2m22-2v2" stroke-width="2.6"/></svg>Буфер <b>512</b></h1>
 <nav aria-label="Режим работы">
-<button id="editorTab" aria-pressed="true" aria-controls="editorPanel"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Код</button>
+<button id="mcpTab" aria-pressed="true" aria-controls="mcpPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>MCP</button>
+<button id="editorTab" aria-pressed="false" aria-controls="editorPanel"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Код</button>
 <button id="testTab" aria-pressed="false" aria-controls="testPanel"><svg viewBox="0 0 24 24"><path d="M4 19a10 10 0 1 1 16 0M12 14l5-6M5 14h1m12 0h1M7 8l1 1m4-4v1"/><circle cx="12" cy="14" r="1.5"/></svg>Тест буфера</button>
-<button id="mcpTab" aria-pressed="false" aria-controls="mcpPanel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>MCP</button>
 </nav>
 <div class="spacer"></div><span id="host"></span>
 <button id="updates" class="slim" hidden title="Обновления" aria-label="Обновления" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 0 1 14-4l2 3M20 3v6h-6M20 14a8 8 0 0 1-14 4l-2-3M4 21v-6h6"/></svg><span id="buildVersion">Версия</span></button>
@@ -177,7 +177,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <p>Во время передачи приложение заменяет содержимое буфера обмена на обоих компьютерах. Для подтверждения пакетов копирование должно работать в обе стороны. Передавай только разрешённый код без паролей и ключей. За один раз можно отправить до 256 КиБ текста.</p>
 <p id="packages" hidden>Если в Ubuntu нет нужной утилиты, проверь тип сеанса командой <code>echo $XDG_SESSION_TYPE</code>. Для X11 выполни <code>sudo apt install xclip</code>, для Wayland — <code>sudo apt install wl-clipboard</code>. Затем перезапусти приложение.</p>
 </div>
-<section id="exchange">
+<section id="exchange" hidden>
 <div id="editorPanel">
 <div class="bar">
 <strong>Код</strong><span id="meta"></span><div class="spacer"></div>
@@ -211,7 +211,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <progress hidden aria-label="Ход операции"></progress>
 <div class="status" role="status"><i class="dot"></i><span class="msg">Подключение…</span><div class="spacer"></div><span class="count"></span></div>
 </section>
-<section id="mcpPanel" aria-labelledby="mcpTab" hidden>
+<section id="mcpPanel" aria-labelledby="mcpTab">
 <div class="bar">
 <div><h2>Журнал MCP</h2><p>Последние 100 действий Codex · местное время · новые сверху</p></div>
 <button id="mcpButton" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m5 0h8M4 17h8m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Настройки и связь</button>
@@ -232,7 +232,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <button id="clearMcpLog" class="slim" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18m-12 0V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7"/></svg>Очистить журнал</button>
 </div>
 </section>
-<footer id="exchangeActions">
+<footer id="exchangeActions" hidden>
 <div class="hint" id="hint">Вставь код сюда и нажми «Принимать» на другом компьютере.</div>
 <button id="cancel" hidden>Остановить</button>
 <button id="test" class="primary" hidden disabled>Начать тест</button>
@@ -265,19 +265,29 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <details open>
 <summary>Сессия проекта</summary>
 <ol>
-<li>На Ubuntu открой <b>MCP → Выбрать папку</b> и при желании включи <b>«Запомнить проект»</b>.</li>
+<li>На Ubuntu открой <b>MCP → Выбрать папку</b>. Если нужен временный снимок, сними отметку <b>«Запомнить проект»</b>.</li>
 <li>Нажми <b>«Сессия проекта»</b> и проверь снимок.</li>
 <li>Нажми <b>«Поделиться снимком»</b> и вызови <code>open_project</code> в Codex.</li>
 </ol>
 <p>Codex читает и ищет в этой копии без новых подтверждений на Ubuntu. Чтобы увидеть изменения, передай новый снимок.</p>
-<p>Снимок хранится в памяти MCP 30 минут. С опцией «Запомнить проект» он хранится на этом компьютере в зашифрованном виде до удаления.</p>
+<p>Снимок хранится до закрытия проекта или процесса MCP. С опцией «Запомнить проект» он хранится на этом компьютере в зашифрованном виде до удаления.</p>
 <p class="footnote"><code>project_status</code> покажет состояние сессии. <code>close_project</code> закроет её и удалит снимок.</p>
 </details>
 <details>
-<summary>Правки и удаление файлов</summary>
-<p>На Ubuntu выбери папку и нажми <b>«Сессия правок»</b>. Вызови <code>start_edit_session</code> в Codex, сравни код на обеих сторонах и один раз разреши изменения на Ubuntu.</p>
-<p>Пока открыта эта вкладка на Ubuntu, правки применяются сразу до 30 минут. Удалённые файлы и прежние версии хранятся в <code>.buffer512-trash</code>. Чтобы остановить доступ, нажми <b>«Завершить правки»</b> или вызови <code>end_edit_session</code>. Для чтения изменений передай новый снимок.</p>
+<summary>Индекс, правки и Git</summary>
+<p>На Ubuntu выбери папку и нажми <b>«Сессия MCP»</b>. Вызови <code>start_edit_session</code> в Codex, сравни код на обеих сторонах и выбери режим.</p>
+<p><b>Только индекс</b> позволяет искать символы и читать фрагменты актуального кода. У каждого проекта своя база SQLite на Ubuntu. Для обзора вызови <code>project_summary</code>.</p>
+<p><b>Только правки</b> позволяет менять и удалять файлы без отдельных подтверждений. Прежние версии попадают в <code>.buffer512-trash</code>. Для обоих действий выбери <b>«Индекс и правки»</b>.</p>
+<p>На Ubuntu по умолчанию выбраны <b>«Индекс и правки»</b> и <b>Git</b>. После сверки кода нажми <b>«Разрешить»</b>. Для просмотра без записи выбери <b>«Только индекс»</b>. Сними отметку Git, чтобы закрыть доступ к репозиторию.</p>
+<p>Сессия действует без ограничения времени, пока на Ubuntu открыта вкладка MCP. Остановить доступ можно кнопкой <b>«Завершить сессию»</b> или командой <code>end_edit_session</code>.</p>
 <p>Для одной операции с просмотром используй <b>«Принять правку»</b> вместо сессии, если отключён режим автоматических правок в настройках Codex.</p>
+</details>
+<details>
+<summary>Память проекта и работа с кодом</summary>
+<p>В новом чате попроси Codex вызвать <code>project_context</code>. Для каждого проекта Ubuntu хранит свои заметки в SQLite. Сохранить решение можно через <code>memory_save</code>, найти через <code>memory_search</code>. Заметки хранятся открытым текстом. Не добавляй в них ключи и пароли.</p>
+<p>Перед правкой нескольких файлов создай <code>checkpoint</code> с нужными путями. Для изменений доступны <code>multi_edit</code> и <code>apply_patch</code>. Сначала просмотри план переименования или отката. Для восстановления одного файла используй <code>restore_file</code>.</p>
+<p>Для определения типа и диагностики установи на Ubuntu <code>clangd</code>, для форматирования — <code>clang-format</code>. Остальные команды работают без них.</p>
+<p><code>batch_query</code> объединяет до восьми чтений. При повторном запросе кода Ubuntu проверяет его версию. Статистику сессии и экономию трафика покажет <code>transfer_stats</code>.</p>
 </details>
 <details>
 <summary>Разовый запрос</summary>
@@ -286,9 +296,14 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <details>
 <summary>Настройка MCP в Codex</summary>
 <p>Добавь этот блок в <code>~/.codex/config.toml</code> и перезапусти Codex. Если раздел buffer512 уже есть, замени его вместе с подразделами.</p>
-<label><input id="mcpSnapshotOnly" type="checkbox" aria-describedby="mcpModeInfo">Чтение только из снимка без запросов Codex</label>
-<label><input id="mcpAutoEdit" type="checkbox" aria-describedby="mcpModeInfo">Правки и удаление без запросов внутри разрешённой сессии</label>
-<p id="mcpModeInfo" class="footnote">Каждая отметка отключает соответствующий разовый режим. Для автоматических правок нужно один раз открыть сессию на Ubuntu и сверить код. Приём снимка и начало сессии требуют отдельного подтверждения.</p>
+<p><b>Без подтверждений в Codex</b></p>
+<label><input id="mcpAutoSession" type="checkbox" checked aria-describedby="mcpModeInfo">Связь, сессия, снимок и статистика передачи</label>
+<label><input id="mcpSnapshotOnly" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение и поиск только в снимке</label>
+<label><input id="mcpAutoIndex" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение кода, анализ C/C++ и память проекта</label>
+<label><input id="mcpAutoEdit" type="checkbox" checked aria-describedby="mcpModeInfo">Правки, удаление, откат файлов и запись заметок</label>
+<label><input id="mcpAutoGit" type="checkbox" checked aria-describedby="mcpModeInfo">Просмотр статуса, истории и различий Git</label>
+<label><input id="mcpAutoGitWrite" type="checkbox" checked aria-describedby="mcpModeInfo">Изменения в Git, включая commit, amend, rebase и push</label>
+<p id="mcpModeInfo" class="footnote">Все отметки разрешают любые команды Buffer512 без запросов Codex. Для пакетных запросов нужны обе отметки чтения кода и просмотра Git. На Ubuntu сверь код и разреши доступ к папке.</p>
 <pre id="mcpConfig"></pre>
 <button id="mcpCopy" class="primary">Копировать настройки</button>
 </details>
@@ -385,6 +400,12 @@ function content(text){
  label('Копировать');controls()
 }
 function render(s){
+ // Only the old standalone WebKit launcher uses the web UI on Linux.
+ // The packaged Ubuntu application has a native GTK guest panel.
+ if(s.platform==='linux'&&!$('mcpTab').hidden){
+  $('mcpTab').hidden=true;
+  if(!$('mcpPanel').hidden)switchTo('editor')
+ }
  if(s.backend==='missing'&&state.backend!=='missing')help(true);
  state=s;online=true;
  busy=['sending','receiving','testing'].includes(s.phase);
@@ -559,18 +580,33 @@ function showMcpViewer(viewer){
 function lockMcp(lock){
  $('mcpRefresh').disabled=$('mcpForget').disabled=lock
 }
+const mcpPermissions={
+ mcpAutoSession:['start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project','transfer_stats'],
+ mcpSnapshotOnly:['read_file','list_files','grep','find_symbol'],
+ mcpAutoIndex:['project_summary','project_tree','file_outline','get_function','get_struct',
+  'get_callers','get_callees','get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
+  'get_macros','expand_macro','get_ifdefs','get_config','get_type','get_struct_usage','get_call_graph','get_include_tree',
+  'get_diagnostics','project_context','memory_search','memory_get'],
+ mcpAutoEdit:['create_file','edit_file','rename_file','delete_file','create_directory','remove_directory','copy_file','append_file','edit_lines',
+  'apply_patch','multi_edit','rename_symbol','format_code','restore_file','checkpoint','rollback','memory_save','memory_delete'],
+ mcpAutoGit:['git_status','git_diff','git_log','git_branches','git_reflog','git_review',
+  'git_blame','git_show','git_diff_branches','git_stash_list','git_tags'],
+ mcpAutoGitWrite:['git_fetch','git_pull','git_push','git_stage','git_unstage','git_commit','git_switch',
+  'git_amend','git_rebase','git_rebase_continue','git_rebase_abort','git_cherry_pick','git_cherry_pick_continue',
+  'git_cherry_pick_abort','git_stash','git_restore','git_tag_create']
+};
 function showMcpConfig(path){
- const restricted=$('mcpSnapshotOnly').checked;
- const editSession=$('mcpAutoEdit').checked;
+ const groups=Object.keys(mcpPermissions);
+ const selected=groups.filter(id=>$(id).checked);
+ const allSelected=selected.length===groups.length;
  const flags=['--mcp'];
- if(restricted)flags.push('--snapshot-only');
- if(editSession)flags.push('--session-edits');
- const args=JSON.stringify(flags);
- let text='[mcp_servers.buffer512]\ncommand = '+JSON.stringify(path)+'\nargs = '+args+'\ntool_timeout_sec = 240\ndefault_tools_approval_mode = "prompt"\n';
- const permissions=[];
- if(restricted)permissions.push('read_file','list_files','grep','find_symbol');
- if(editSession)permissions.push('create_file','edit_file','rename_file','delete_file','create_directory','remove_directory');
- for(const tool of permissions){
+ if($('mcpSnapshotOnly').checked)flags.push('--snapshot-only');
+ if($('mcpAutoEdit').checked)flags.push('--session-edits');
+ let text='[mcp_servers.buffer512]\ncommand = '+JSON.stringify(path)+'\nargs = '+JSON.stringify(flags)+
+  '\ntool_timeout_sec = 240\ndefault_tools_approval_mode = "'+(allSelected?'approve':'prompt')+'"\n';
+ const approved=selected.flatMap(id=>mcpPermissions[id]);
+ if($('mcpAutoIndex').checked&&$('mcpAutoGit').checked)approved.push('batch_query');
+ if(!allSelected)for(const tool of approved){
   text+='\n[mcp_servers.buffer512.tools.'+tool+']\napproval_mode = "approve"\n'
  }
  $('mcpConfig').textContent=text;
@@ -585,8 +621,9 @@ async function loadMcp(open){
   showMcpStorage({saved});
   if(!open)return;
   if(!path)throw Error();
-  $('mcpSnapshotOnly').checked=$('mcpAutoEdit').checked=false;
-  $('mcpSnapshotOnly').onchange=$('mcpAutoEdit').onchange=()=>showMcpConfig(path);
+  for(const id of Object.keys(mcpPermissions)){
+   $(id).onchange=()=>showMcpConfig(path)
+  }
   showMcpConfig(path);
   $('mcpHelp').showModal()
  }catch{
@@ -684,6 +721,7 @@ function help(show){
 }
 $('help').onclick=()=>help($('guide').hidden);
 content('');
+switchTo('mcp');
 async function poll(){await run('state');setTimeout(poll,350)}
 poll();
 </script>

@@ -99,6 +99,9 @@ static void check_session(void) {
     g_assert_false(gtk_widget_is_sensitive(mcp.prepare));
     g_assert_false(gtk_widget_is_sensitive(mcp.listen_change));
     g_assert_false(gtk_widget_is_sensitive(mcp.start_edits));
+    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(mcp.start_edits)), ==, "Сессия MCP");
+    g_assert_false(gtk_widget_get_visible(mcp.mode));
+    g_assert_false(gtk_widget_get_visible(mcp.git));
     g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
     g_assert_false(gtk_widget_get_visible(mcp.apply_change));
     g_assert_false(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.remember)));
@@ -112,6 +115,11 @@ static void check_session(void) {
     mcp.root = g_strdup(sample_root);
     display_folder();
     show_mcp(NULL);
+    g_assert_true(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.remember)));
+    g_assert_null(load_folder());
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mcp.remember), FALSE);
+    show_mcp(NULL);
+    g_assert_false(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.remember)));
     g_assert_true(gtk_widget_is_sensitive(mcp.prepare));
     g_assert_true(gtk_widget_is_sensitive(mcp.listen));
     g_assert_true(gtk_widget_is_sensitive(mcp.listen_change));
@@ -122,7 +130,8 @@ static void check_session(void) {
     Json *review = json_tokener_parse("{\"phase\":\"review\",\"request\":\"192 KiB\"}");
     json_object_object_add(review, "preview", json_object_new_string(text->str));
     show_mcp(review);
-    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "30 минут"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "до закрытия проекта"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "завершения процесса MCP"));
     g_assert_false(gtk_widget_get_visible(mcp.journal));
     g_assert_true(gtk_widget_get_visible(mcp.share));
     g_assert_true(gtk_widget_is_sensitive(mcp.share));
@@ -200,14 +209,27 @@ static void check_edit_session(void) {
     json_object_put(pairing);
     g_assert_true(mcp.polling);
     g_assert_false(gtk_widget_get_visible(mcp.choose));
+    g_assert_false(gtk_widget_get_visible(mcp.mode));
     g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(mcp.status)), ==, "start_edit_session");
 
     Json *confirm = json_tokener_parse("{\"phase\":\"confirmEdits\","
-        "\"request\":\"Код сверки 123456\",\"message\":\"Сверь код с Mac.\"}");
+        "\"request\":\"Код сверки 12345678\",\"message\":\"Сверь код с Mac.\"}");
     show_mcp(confirm);
     g_assert_true(gtk_widget_is_sensitive(mcp.enable_edits));
     g_assert_true(gtk_widget_get_visible(mcp.enable_edits));
+    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(mcp.enable_edits)), ==, "Разрешить");
+    g_assert_true(gtk_widget_get_visible(mcp.mode));
+    g_assert_true(gtk_widget_is_sensitive(mcp.mode));
+    GtkComboBox *mode = GTK_COMBO_BOX(mcp.mode);
+    GtkToggleButton *git = GTK_TOGGLE_BUTTON(mcp.git);
+    g_assert_true(gtk_widget_get_visible(mcp.git));
+    g_assert_cmpstr(gtk_combo_box_get_active_id(mode), ==, "both");
+    g_assert_true(gtk_toggle_button_get_active(git));
+    g_assert_cmpstr(permission_action(), ==, "mcpEnableBothGit");
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "включая push"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "фрагменты кода"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "без ограничения по времени"));
     g_assert_false(gtk_widget_get_can_default(mcp.enable_edits));
     g_assert_false(gtk_widget_get_receives_default(mcp.enable_edits));
     g_assert_true(gtk_window_get_focus(ui_window()) == mcp.close);
@@ -222,39 +244,122 @@ static void check_edit_session(void) {
     g_autofree char *details = gtk_text_buffer_get_text(buffer, &start, &end, TRUE);
     g_assert_nonnull(strstr(details, str(confirm, "request")));
     g_assert_nonnull(strstr(details, sample_root));
+    g_assert_true(gtk_combo_box_set_active_id(mode, "edits"));
+    gtk_toggle_button_set_active(git, FALSE);
+    g_assert_cmpstr(permission_action(), ==, "mcpEnableEdits");
+    gtk_toggle_button_set_active(git, TRUE);
+    g_assert_cmpstr(permission_action(), ==, "mcpEnableEditsGit");
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "origin по SSH, включая push"));
+    g_assert_true(gtk_combo_box_set_active_id(mode, "index"));
+    g_assert_cmpstr(permission_action(), ==, "mcpEnableIndexGit");
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "только статус, ветки, история и diff"));
+    g_assert_null(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "push"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Изменять файлы нельзя"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "через буфер"));
+    show_mcp(confirm); /* Polling should preserve an unfinished choice. */
+    g_assert_cmpstr(gtk_combo_box_get_active_id(mode), ==, "index");
+    g_assert_true(gtk_toggle_button_get_active(git));
+    gtk_toggle_button_set_active(git, FALSE);
     show_mcp(confirm);
+    g_assert_false(gtk_toggle_button_get_active(git));
+    g_assert_cmpstr(permission_action(), ==, "mcpEnableIndex");
+    g_assert_null(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Git"));
+    g_assert_true(gtk_combo_box_set_active_id(mode, "both"));
+    g_assert_cmpstr(permission_action(), ==, "mcpEnableBoth");
+    g_assert_true(gtk_combo_box_set_active_id(mode, "index"));
+    show_mcp(NULL);
+    g_assert_false(gtk_widget_get_visible(mcp.mode));
+    show_mcp(confirm);
+    g_assert_cmpstr(gtk_combo_box_get_active_id(mode), ==, "both");
+    g_assert_true(gtk_toggle_button_get_active(git));
+    g_assert_cmpstr(permission_action(), ==, "mcpEnableBothGit");
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "включая push"));
     json_object_put(confirm);
     g_assert_cmpuint(mcp.seq, ==, 0);
 
-    Json *active = json_tokener_parse("{\"phase\":\"editing\",\"message\":\"Осталось 29 минут\"}");
+    /* The server's active mode supersedes the last visible local choice. */
+    g_assert_true(store_folder(NULL));
+    g_assert_null(load_folder());
+    mcp.saving = TRUE; /* Remember the folder only once permission was granted. */
+    Json *active = json_tokener_parse("{\"phase\":\"editing\",\"mode\":\"index\",\"message\":\"Сессия открыта.\"}");
     show_mcp(active);
+    g_autofree char *remembered = load_folder();
+    g_assert_cmpstr(remembered, ==, sample_root);
+    g_assert_false(mcp.saving);
+    g_assert_null(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Git"));
+    json_object_object_add(active, "git", json_object_new_boolean(TRUE));
+    show_mcp(active);
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Git (чтение)"));
+    json_object_object_add(active, "mode", json_object_new_string("both"));
+    show_mcp(active);
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Git (включая push)"));
     json_object_put(active);
     g_assert_true(mcp.polling);
     g_assert_true(gtk_style_context_has_class(gtk_widget_get_style_context(mcp.heading), "live"));
-    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(mcp.status)), ==, "Осталось 29 минут");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(mcp.status)), ==, "Сессия открыта.");
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.heading)), "Сессия MCP активна"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Индекс и правки"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "без ограничения по времени"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "сменить вкладку или закрыть приложение"));
     g_assert_true(gtk_widget_get_visible(mcp.journal));
     g_assert_false(gtk_widget_get_visible(mcp.choose));
     g_assert_false(gtk_widget_get_visible(mcp.start_edits));
+    g_assert_false(gtk_widget_get_visible(mcp.mode));
+    g_assert_false(gtk_widget_get_visible(mcp.git));
     g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
     g_assert_false(gtk_widget_get_visible(mcp.listen_change));
     g_assert_false(gtk_widget_get_visible(mcp.listen));
     g_assert_false(gtk_widget_get_visible(mcp.prepare));
     g_assert_true(gtk_widget_is_sensitive(mcp.close));
-    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(mcp.close)), ==, "Завершить правки");
+    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(mcp.close)), ==, "Завершить сессию");
+}
+
+static void check_initial_tab(void) {
+    GList *header = gtk_container_get_children(GTK_CONTAINER(gtk_widget_get_parent(ui.mcp)));
+    gint position = g_list_index(header, ui.mcp);
+    g_assert_cmpint(position, >=, 0);
+    g_assert_cmpint(g_list_index(header, ui.tabs[0]), ==, position + 1);
+    g_assert_cmpint(g_list_index(header, ui.tabs[1]), ==, position + 2);
+    g_list_free(header);
+    g_assert_nonnull(mcp.panel);
+    g_assert_true(gtk_stack_get_visible_child(GTK_STACK(ui.stack)) == mcp.panel);
+    g_assert_true(gtk_style_context_has_class(gtk_widget_get_style_context(ui.mcp), "selected"));
+    g_assert_false(mcp.polling);
+    g_assert_null(mcp.root);
+    g_assert_true(gtk_widget_is_sensitive(mcp.choose));
+    g_assert_false(gtk_widget_is_sensitive(mcp.start_edits));
+    g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
+    g_assert_false(gtk_widget_get_visible(mcp.close));
+    g_assert_true(gtk_widget_is_sensitive(ui.help));
+    g_assert_true(gtk_widget_is_sensitive(ui.updates));
+    g_assert_true(gtk_widget_get_visible(mcp.journal));
+    g_assert_true(gtk_widget_get_visible(mcp.empty));
+    g_assert_true(gtk_widget_get_visible(mcp.clear));
+    g_assert_false(gtk_widget_is_sensitive(mcp.clear));
+    GList *journal = gtk_container_get_children(GTK_CONTAINER(gtk_widget_get_parent(mcp.clear)));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(journal->data)), ==, "Журнал MCP");
+    g_list_free(journal);
 }
 
 static gboolean exercise(gpointer arg) {
     (void)arg;
-    static guint phase;
+    static gint phase = -1;
     const char sample[] = "Пример GTK · Linux + Node.js 🍏\n\tline two";
     if (!ui.ready || ui.command || ui.mcp_cancel || mcp.seq || !ui.window) return G_SOURCE_CONTINUE;
-    if (phase == 0) {
+    if (phase == -1) {
+        check_initial_tab();
+        gtk_button_clicked(GTK_BUTTON(ui.tabs[0]));
+        g_assert_null(mcp.panel);
+        g_assert_cmpuint(ui.mcp_cancel, >, 0);
+    } else if (phase == 0) {
+        g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(ui.stack)), ==, "code");
         if (!strstr(gtk_label_get_text(GTK_LABEL(ui.version)), CLIP_VERSION))
             return G_SOURCE_CONTINUE;
         g_assert_true(gtk_widget_get_visible(ui.login));
         g_assert_true(gtk_widget_get_sensitive(ui.receive));
         g_assert_false(gtk_widget_get_sensitive(ui.send));
         gtk_button_clicked(GTK_BUTTON(ui.tabs[1]));
+        g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(ui.stack)), ==, "test");
         g_assert_true(ui.testing);
         g_assert_true(gtk_widget_get_visible(ui.test));
         gtk_button_clicked(GTK_BUTTON(ui.tabs[0]));
@@ -295,6 +400,8 @@ static gboolean exercise(gpointer arg) {
     } else if (phase == 4) {
         g_assert_false(gtk_widget_get_visible(mcp.preview));
         check_edit_session();
+        g_assert_false(gtk_widget_is_sensitive(ui.help));
+        g_assert_false(gtk_widget_is_sensitive(ui.updates));
         gtk_button_clicked(GTK_BUTTON(ui.tabs[0]));
         g_assert_null(mcp.panel);
         g_assert_false(mcp.polling);
