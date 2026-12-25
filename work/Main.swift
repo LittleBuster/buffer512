@@ -423,10 +423,26 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 if CommandLine.arguments.dropFirst().elementsEqual(["--mcp"]) {
     guard let executable = Bundle.main.executableURL,
           let script = Bundle.main.url(forResource: "clip512", withExtension: "cjs") else { exit(1) }
-    let node = executable.deletingLastPathComponent().appendingPathComponent("node").path
-    let args = [node, script.path, "--mcp"].map { strdup($0) } + [nil]
-    let env = ["PATH=/usr/bin:/bin", "HOME=" + NSHomeDirectory(), "LANG=en_US.UTF-8"].map { strdup($0) } + [nil]
-    execve(node, args, env)
+    // Keep the String and C-string types explicit for Xcode 16 as well as newer SDKs.
+    func cStrings(_ strings: [String]) -> [UnsafeMutablePointer<CChar>?] {
+        var buffer: [UnsafeMutablePointer<CChar>?] = []
+        for value in strings {
+            guard let copy = value.withCString({ strdup($0) }) else { exit(1) }
+            buffer.append(copy)
+        }
+        buffer.append(nil)
+        return buffer
+    }
+    let node: String = executable.deletingLastPathComponent().appendingPathComponent("node").path
+    let args = cStrings([node, script.path, "--mcp"])
+    let env = cStrings(["PATH=/usr/bin:/bin", "HOME=" + NSHomeDirectory(), "LANG=en_US.UTF-8"])
+    node.withCString { path in
+        args.withUnsafeBufferPointer { argv in
+            env.withUnsafeBufferPointer { envp in
+                _ = execve(path, argv.baseAddress!, envp.baseAddress!)
+            }
+        }
+    }
     perror("MCP")
     exit(1)
 }
