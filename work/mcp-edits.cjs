@@ -17,9 +17,10 @@ const modes=new Map([['mcpEnableEdits','edits'],['mcpEnableIndex','index'],['mcp
 const startHint='На Ubuntu выбери папку и нажми «Сессия MCP», затем вызови start_edit_session.';
 const uncertain='Статус правки не получен. Проверь файл на Ubuntu перед повтором.';
 
-function createEditClient(board,{store,timing={}}){
+function createEditClient(board,{store,indexMonitor,timing={}}){
   let grant;
   function clear(){
+    grant?.monitor?.close();
     grant=undefined;
   }
   async function start(abort,report){
@@ -37,8 +38,11 @@ function createEditClient(board,{store,timing={}}){
     clear();
     const {publicKey,privateKey}=generateKeyPairSync('ed25519');
     const key=publicKey.export({format:'der',type:'spki'}).toString('base64url');
-    await exchange({id,board,signal,timing,store,platform:'darwin'},'E512',JSON.stringify({v:1,key}));
+    const ctx={id,board,signal,timing,store,platform:'darwin'};
+    await exchange(ctx,'E512',JSON.stringify({v:1,key}));
     grant={id,privateKey,n:0,cache:makeCache(),meter:createMeter()};
+    grant.monitor=indexMonitor?.open(board,grant,timing);
+    grant.monitor?.frame(ctx.idleFrame);
     return 'Код сверки '+code(id,key)+'. Сравни его с Ubuntu, проверь папку, выбери режим и нажми «Разрешить». '+
       'Операции выбранного режима разрешены до завершения сессии. С индексом вызови project_context для чтения памяти проекта.';
   }
@@ -77,6 +81,7 @@ function createEditClient(board,{store,timing={}}){
       if(sent)throw Error(reading?'Ответ потерян. Проверь журнал Ubuntu перед повтором запроса.':uncertain);
       throw Error('Сессия MCP недоступна. Проверь её на Ubuntu. '+error.message);
     }
+    s.monitor?.frame(ctx.idleFrame);
     if(ending){clear();return 'Сессия MCP завершена.'}
     if(receipt.status==='denied')throw Error('Режим на Ubuntu не разрешает эту операцию. Проверь настройки сессии MCP.');
     if(reading){
@@ -88,6 +93,7 @@ function createEditClient(board,{store,timing={}}){
       }
       const result=decodeResult(previous,receipt.result);
       if(receipt.result?._b512)event.rename((receipt.result._b512==='same'?'Из кэша · ':'Только изменения · ')+summaryFor(name,args));
+      if(name==='project_summary')s.monitor?.publish(result.indexStatus);
       s.cache.put(key,result);
       s.meter.record(q,receipt,result);
       return JSON.stringify(result);
@@ -96,7 +102,8 @@ function createEditClient(board,{store,timing={}}){
     s.meter.record(q,receipt);
     return 'Изменение применено на Ubuntu. Для чтения изменений обнови снимок проекта.';
   }
-  return {call,active:()=>!!grant,status:()=>grant?
+  return {call,suspend:()=>grant?.monitor?.suspend(),resume:()=>grant?.monitor?.resume(),
+    active:()=>!!grant,status:()=>grant?
     'Ключ MCP действует до завершения сессии. Доступ возможен только при включённой сессии Ubuntu.':
     'Ключа MCP нет.'};
 }
@@ -233,6 +240,7 @@ function createEditGuest(board,options){
         if(ctx.invitation)await stop(ctx);
       }else set('idle','Сессия закрыта.');
     }
+    if(state?.phase==='editing'&&active?.index?.status)return {...state,indexStatus:active.index.status()};
     return state;
   }
   return {handle,busy:()=>!!active};

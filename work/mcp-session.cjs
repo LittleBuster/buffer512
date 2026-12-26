@@ -221,7 +221,9 @@ function createSessionClient(board,options={}){
   return async function call(name,args,abort,report=()=>{}){
     const event=activity.begin(describe(name));
     try{
-      abort.throwIfAborted();
+      const probe=edits.suspend();
+      if(probe)await probe;
+      if(abort.aborted)throw Error('Запрос отменён.');
       const sessionTool=sessionTools.some(t=>t.name===name);
       let result;
       if(name==='start_edit_session'||name==='end_edit_session'||hasResult(name)||sessionChanges.some(t=>t.name===name)||
@@ -260,7 +262,7 @@ function createSessionClient(board,options={}){
     }catch(e){
       event.finish(abort.aborted||/отменён|отклонил/.test(e.message)?'cancelled':'error');
       throw e;
-    }
+    }finally{edits.resume()}
   };
 }
 module.exports={createSessionGuest,createSessionClient};

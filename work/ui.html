@@ -89,7 +89,29 @@ dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
 #mcpPanel h2{font-size:17px;letter-spacing:-.3px}
 #mcpPanel .bar{justify-content:space-between;padding:14px 18px;gap:12px}
 #mcpPanel .bar p{margin:2px 0 0;color:var(--muted);font-size:13px}
-#mcpButton{font-size:13px;padding:8px 12px}
+#mcpPanel .bar .row{flex:none;max-width:100%;gap:8px;flex-wrap:wrap}
+#mcpPanel .bar button{font-size:13px;padding:8px 12px}
+#indexButton svg,#indexPercent,#indexEta{color:var(--mint)}
+#indexDialog{width:min(590px,94%);max-height:94vh;padding:18px 22px;font-size:14px}
+#indexDialog .row{justify-content:space-between;flex-wrap:wrap}
+#indexDialog h2{font-size:18px}
+#indexPanel{padding:16px 18px;margin-block:12px;background:#14191f;border:1px solid var(--line);border-radius:11px;font-variant-numeric:tabular-nums}
+#indexDialog #indexHeading{font-size:16px;font-weight:550;justify-content:flex-start}
+#indexHeading .dot{background:#e8c776}
+#indexPanel[data-phase=ready] .dot{background:var(--mint)}
+#indexPanel[data-phase=error] .dot{background:#ff8686}
+#indexPanel[data-phase=error] #indexPhase{color:#ffb1ab}
+#indexPercent{font:600 19px var(--mono);margin-left:auto}
+#indexProgress{margin:12px 0;height:6px;border-radius:4px;overflow:hidden}
+#indexDialog dl{display:grid;grid-template-columns:repeat(3,1fr);margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line);gap:10px}
+#indexDialog #indexTotals{grid-template-columns:repeat(4,1fr)}
+#indexDialog dt,#indexSkipped,#indexUpdated,#indexPrior{font-size:13px;color:var(--muted)}
+#indexPrior{margin-top:8px}
+#indexUpdated.stale{color:#dac494}
+#indexDialog dd{margin:4px 0 0;font:550 16px/1.4 var(--mono);overflow-wrap:anywhere}
+#indexMessage{margin:10px 0 0;color:#c5cdd7}
+#indexNote{margin:10px 0 0;color:#dac494;font-size:13px}
+@media(max-width:580px){#indexDialog{padding:12px}#indexPanel{padding:12px}#indexDialog #indexTotals{grid-template-columns:repeat(2,1fr)}#indexDialog dd{font-size:14px}}
 #mcpList{flex:1;min-height:0;overflow:auto;background:#14191f;border-block:1px solid var(--line)}
 #mcpList table{width:100%;border-spacing:0;table-layout:fixed;text-align:left}
 #mcpList th,#mcpList td{padding:10px 16px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -214,7 +236,10 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <section id="mcpPanel" aria-labelledby="mcpTab">
 <div class="bar">
 <div><h2>Журнал MCP</h2><p>Последние 100 действий Codex · местное время · новые сверху</p></div>
+<div class="row">
+<button id="indexButton" aria-haspopup="dialog" aria-controls="indexDialog" title="Следить за индексацией через общий буфер обмена"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>Индексация</button>
 <button id="mcpButton" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m5 0h8M4 17h8m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Настройки и связь</button>
+</div>
 </div>
 <div id="mcpList">
 <table id="mcpTable" aria-label="Последние действия Codex" hidden>
@@ -257,6 +282,31 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <button id="releaseOpen" class="primary" hidden>Открыть релиз</button>
 <button id="releaseAuth" class="primary" hidden>Войти в GitHub</button>
 </div>
+</dialog>
+<dialog id="indexDialog" aria-labelledby="indexTitle" aria-describedby="indexNote">
+<div class="row"><h2 id="indexTitle">Индексация проекта на Ubuntu</h2><button id="indexClose" class="slim" autofocus>Закрыть</button></div>
+<div id="indexPanel">
+<div class="row" id="indexHeading"><i class="dot"></i><span id="indexPhase" role="status"></span><span id="indexPercent"></span></div>
+<p id="indexMessage" hidden></p>
+<div id="indexDetails" hidden>
+<progress id="indexProgress" aria-label="Ход индексации"></progress>
+<div class="row"><span id="indexCount"></span><span id="indexSkipped"></span></div>
+<dl>
+<div><dt>Осталось ≈</dt><dd id="indexEta">—</dd></div>
+<div><dt>Прошло</dt><dd id="indexElapsed">—</dd></div>
+<div><dt>Скорость</dt><dd id="indexRate">—</dd></div>
+</dl>
+<dl id="indexTotals">
+<div><dt>Файлы</dt><dd id="indexFiles">—</dd></div>
+<div><dt>Функции</dt><dd id="indexFunctions">—</dd></div>
+<div><dt>Структуры</dt><dd id="indexStructs">—</dd></div>
+<div><dt>Макросы</dt><dd id="indexMacros">—</dd></div>
+</dl>
+<div id="indexPrior" hidden>Счётчики относятся к предыдущей версии индекса.</div>
+</div>
+</div>
+<div id="indexUpdated"></div>
+<p id="indexNote">Пока идут обновления, ничего не копируй в общий буфер обмена. Окно можно закрыть, индексация на Ubuntu продолжится.</p>
 </dialog>
 <dialog id="mcpHelp" aria-labelledby="mcpTitle">
 <div class="row"><h2 id="mcpTitle">Исходники Ubuntu в Codex</h2><button id="mcpDone" class="slim" autofocus>Закрыть</button></div>
@@ -391,7 +441,7 @@ function controls(){
  $('test').disabled=off;
  $('reset').disabled=lock||!online;
  $('updates').disabled=lock||!online;
- $('mcpButton').disabled=lock||!online;
+ $('indexButton').disabled=$('mcpButton').disabled=lock||!online;
 }
 function content(text){
  raw=text;
@@ -417,7 +467,7 @@ function render(s){
  metrics(s);hint();
  all('.msg',e=>e.textContent=s.message||'Готов к обмену');
  all('.count',e=>e.textContent=s.total?s.current+' / '+s.total:'');
- all('progress',e=>{e.hidden=!busy;if(s.total||s.progress>0)e.value=s.progress;else e.removeAttribute('value')});
+ all('#exchange progress',e=>{e.hidden=!busy;if(s.total||s.progress>0)e.value=s.progress;else e.removeAttribute('value')});
  $('packages').hidden=s.platform!=='linux';
  if(s.platform==='darwin'&&$('updates').hidden){
   $('mcpTab').hidden=false;
@@ -562,6 +612,81 @@ function watchMcpLog(clear=false){
 }
 document.addEventListener('visibilitychange',()=>watchMcpLog());
 $('clearMcpLog').onclick=()=>guard('Очистить журнал MCP на этом компьютере?','Очистить',()=>watchMcpLog(true));
+const indexLabels={counting:'Считаю файлы…',indexing:'Обрабатываю файлы…',finalizing:'Сохраняю индекс…',ready:'Индекс готов',error:'Ошибка индексации'};
+function indexDuration(seconds){
+ if(!Number.isFinite(seconds))return '—';
+ if(seconds<60)return seconds+' с';
+ if(seconds<3600)return Math.floor(seconds/60)+' мин '+seconds%60+' с';
+ return Math.floor(seconds/3600)+' ч '+Math.floor(seconds/60)%60+' мин'
+}
+function renderIndex(s,placeholder='Ожидаю данные с Ubuntu'){
+ const phase=s?.phase,ready=phase==='ready',bar=$('indexProgress');
+ $('indexPanel').dataset.phase=phase||'waiting';
+ $('indexPhase').textContent=indexLabels[phase]||placeholder;
+ $('indexDetails').hidden=!s;
+ $('indexNote').hidden=ready||phase==='error';
+ $('indexPercent').textContent=$('indexUpdated').textContent='';
+ const message=s===null?'Разреши сессию с индексом на Ubuntu. Если данные не появились, вызови project_summary в Codex.':
+  phase==='error'?'Проверь папку проекта и перезапусти сессию на Ubuntu.':'';
+ $('indexMessage').textContent=message;
+ $('indexMessage').hidden=!message;
+ if(!s)return;
+ const {processed,total,rate,eta,updatedAt}=s;
+ const count=n=>Number.isFinite(n)?num(n):'—';
+ const measured=phase==='indexing'&&total>0&&processed<total;
+ bar.hidden=phase==='error';
+ if(measured||ready){
+  bar.value=ready?1:processed/total;
+  $('indexPercent').textContent=(ready?100:Math.floor(100*processed/total))+' %'
+ }else bar.removeAttribute('value');
+ $('indexCount').textContent=phase==='counting'?'Найдено файлов · '+count(processed):
+  'Обработано '+count(processed)+(Number.isFinite(total)?' из '+count(total):'');
+ $('indexSkipped').textContent='Пропущено '+count(s.skipped);
+ $('indexEta').textContent=phase==='finalizing'?'Завершение':phase==='error'?'—':
+  eta===null?'Оцениваю…':!ready&&eta===0?'< 1 с':indexDuration(eta);
+ $('indexElapsed').textContent=indexDuration(s.elapsed);
+ $('indexRate').textContent=rate>0?(rate<0.1?'< 0,1':num(rate))+' файл/с':'—';
+ $('indexFiles').textContent=count(s.files);
+ $('indexFunctions').textContent=count(s.functions);
+ $('indexStructs').textContent=count(s.structs);
+ $('indexMacros').textContent=count(s.macros);
+ $('indexPrior').hidden=ready||!Number.isFinite(s.files);
+ if(Number.isFinite(updatedAt)){
+  const date=new Date(updatedAt);
+  const stale=!ready&&phase!=='error'&&Date.now()-updatedAt>12000;
+  const when=Date.now()-updatedAt>60000?date.toLocaleString('ru-RU'):logTime.format(date);
+  $('indexUpdated').classList.toggle('stale',stale);
+  $('indexUpdated').textContent=stale?'Последние данные · '+when+'. Если обновление задерживается, вызови project_summary в Codex.':'Обновлено · '+when
+ }
+}
+let indexTimer,indexVersion=0;
+const indexDialog=$('indexDialog');
+function watchIndex(){
+ clearTimeout(indexTimer);
+ const version=++indexVersion;
+ if(!indexDialog.open||document.hidden){
+  request('indexWatch',{watch:false}).catch(()=>{});
+  return
+ }
+ renderIndex(undefined,'Проверяю состояние индекса…');
+ async function refresh(){
+  try{
+   const {indexStatus,error}=await request('indexWatch',{watch:true});
+   if(version!==indexVersion)return;
+   if(error||indexStatus!==null&&!indexLabels[indexStatus?.phase])throw Error();
+   renderIndex(indexStatus)
+  }catch{
+   if(version!==indexVersion)return;
+   renderIndex(undefined,'Нет данных. Повторяю запрос…')
+  }
+  indexTimer=setTimeout(refresh,2000)
+ }
+ refresh()
+}
+$('indexButton').onclick=()=>{indexDialog.showModal();watchIndex()};
+$('indexClose').onclick=()=>indexDialog.close();
+indexDialog.onclose=watchIndex;
+document.addEventListener('visibilitychange',()=>{if(indexDialog.open)watchIndex()});
 all('#mcpHelp details',part=>part.ontoggle=()=>{
  if(part.open)all('#mcpHelp details',other=>{if(part!==other)other.open=false})
 });

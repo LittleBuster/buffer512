@@ -8,7 +8,9 @@ const guest=native && mcpSession.createSessionGuest(board,{store,query:project.q
   createIndex:projectIndex.createIndex,runGit:gitProject.runGit,runEdit:advancedEdits.runEdit,
   runMemory:projectMemory.runMemory,version:appVersion});
 const updates=updater.createUpdates(appVersion);
+const monitor=process.platform==='darwin'&&process.argv.includes('--embedded')&&indexMonitor.createIndexMonitor();
 async function api(msg){
+  if(msg?.action==='indexWatch')return {seq:msg.seq,indexStatus:monitor?monitor.watch(msg.watch===true):null};
   if(['updates','updateLogin','updateState','updateLogout'].includes(msg?.action))return updates(msg);
   if(guest && typeof msg?.action==='string' && msg.action.startsWith('mcp')){
     if(['mcpListen','mcpListenChange','mcpStartEdits','mcpPrepare','mcpPrepareSaved','mcpProbe'].includes(msg.action)){

@@ -6,7 +6,7 @@ const modules={clip:'clip',preferences:'profile',diagnostics:'calibrate',proto:'
   linux:'linux',updater:'updates',nativeIO:'native',project:'project',
   mcpTools:'mcp-tools',indexTools:'index-tools',gitTools:'git-tools',analysisTools:'analysis-tools',
   editTools:'edit-tools',memoryTools:'memory-tools',devTools:'dev-tools',
-  mcpActivity:'mcp-activity',mcpLink:'mcp-link',projectChange:'project-change',outline:'c-outline',
+  mcpActivity:'mcp-activity',indexMonitor:'index-monitor',mcpLink:'mcp-link',projectChange:'project-change',outline:'c-outline',
   bundledLLVM:'bundled-llvm',analysisClangd:'analysis-clangd',analysisPP:'analysis-pp',analysis:'analysis',
   projectIndex:'project-index',gitProject:'git-project',projectMemory:'project-memory',advancedEdits:'advanced-edits',
   llvmSmoke:'llvm-smoke',sessionTransfer:'session-transfer',sessionOperations:'session-operations',

@@ -3,6 +3,7 @@ const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
 const {createApp}=require('./protocol.cjs');
 const {validate}=require('./mcp-tools.cjs');
+const {answerIndex}=require('./index-monitor.cjs');
 const {describe}=require('./mcp-activity.cjs');
 
 const ready=/^B512 READY ([-_A-Za-z0-9]{16})$/;
@@ -24,12 +25,17 @@ function decode(text,fields,max,optional=[]){
 // frame carries the invitation ID. This is correlation, not authentication.
 function channel(board,tag,id,signal,ctx){
   const prefix=tag+' ';
+  let waiting=tag==='W512'&&ctx.platform==='linux';
   return {
     backend:board.backend,
     async read(){
       const line=(await board.read(512)).trim();
       signal.throwIfAborted();
       if(line==='B512 STOP '+id)throw Error('Запрос отменён на другом компьютере.');
+      if(waiting&&line.startsWith('B512 INDEX? ')){
+        await answerIndex(ctx,line).catch(()=>{});
+        return '';
+      }
       if(!line.startsWith(prefix)||Buffer.byteLength(line)>512)return '';
       let frame='C512 '+line.slice(5);
       if(frame.startsWith('C512 S ')){
@@ -42,7 +48,10 @@ function channel(board,tag,id,signal,ctx){
       signal.throwIfAborted();
       const line=prefix+frame.slice(5)+(frame.startsWith('C512 S ')?' '+id:'');
       if(Buffer.byteLength(line)>512)throw invalid();
+      if(frame.startsWith('C512 R '))waiting=false;
       if(tag==='W512'&&frame.startsWith('C512 A '))ctx.lastAck=line;
+      if(frame.startsWith('C512 F '))ctx.idleFrame=line;
+      if(frame.startsWith('C512 A '))ctx.idleFrame=prefix+'F '+frame.split(' ')[2];
       await board.write(line);
       ctx.meter?.write(line);
     }
@@ -83,7 +92,7 @@ async function stop(ctx){
   if(ctx?.id && (ctx.connected||ctx.platform==='linux')){
     try{
       const current=await ctx.board.read(512);
-      if(current==='B512 READY '+ctx.id || (ctx.invitation && current===ctx.invitation) ||
+      if((ctx.probeFrame&&current===ctx.probeFrame)||current==='B512 READY '+ctx.id || (ctx.invitation && current===ctx.invitation) ||
         (ctx.connected&&(ctx.op==='change'?/^[WRI]512 /:ctx.op?/^[HJK]512 /:/^[QP]512 /).test(current)))
         await ctx.board.write('B512 STOP '+ctx.id);
     }catch{}

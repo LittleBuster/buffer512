@@ -314,6 +314,71 @@ static void check_edit_session(void) {
     g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(mcp.close)), ==, "Завершить сессию");
 }
 
+static void check_index_window(void) {
+    Json *state = json_tokener_parse("{\"phase\":\"editing\",\"mode\":\"index\","
+        "\"indexStatus\":{\"phase\":\"counting\",\"total\":null,\"eta\":null,\"elapsed\":1}}");
+    show_mcp(state);
+    g_assert_true(gtk_widget_get_visible(mcp.index_button));
+    g_assert_null(index_view.window);
+    gtk_button_clicked(GTK_BUTTON(mcp.index_button));
+    GtkWidget *window = index_view.window;
+    g_assert_true(gtk_widget_get_visible(window));
+    g_assert_false(gtk_window_get_modal(GTK_WINDOW(window)));
+    g_assert_true(gtk_window_get_transient_for(GTK_WINDOW(window)) == ui_window());
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.percent)), ==, "");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.eta)), ==, "Оцениваю…");
+    gtk_button_clicked(GTK_BUTTON(mcp.index_button));
+    g_assert_true(window == index_view.window);
+
+    json_object_object_add(state, "indexStatus", json_tokener_parse("{\"phase\":\"indexing\","
+        "\"processed\":30,\"total\":120,\"elapsed\":21,\"eta\":65,\"rate\":1.4,\"skipped\":2}"));
+    show_mcp(state);
+    g_assert_nonnull(strstr(gtk_button_get_label(GTK_BUTTON(mcp.index_button)), "25 %"));
+    g_assert_cmpfloat(gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(index_view.bar)), ==, 0.25);
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.processed)), ==, "Обработано 30 из 120");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.skipped)), ==, "Пропущено 2");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.eta)), ==, "1 мин 05 с");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.elapsed)), ==, "21 с");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.totals[1])), ==, "—");
+    gtk_widget_destroy(window);
+    g_assert_null(index_view.window);
+    g_assert_true(mcp.polling);
+    g_assert_cmpuint(mcp.seq, ==, 0);
+
+    json_object_object_add(state, "indexStatus", json_tokener_parse("{\"phase\":\"finalizing\","
+        "\"processed\":120,\"total\":120}"));
+    show_mcp(state);
+    g_assert_null(index_view.window);
+    gtk_button_clicked(GTK_BUTTON(mcp.index_button));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.percent)), ==, "");
+    json_object_object_add(state, "mode", json_object_new_string("both"));
+    json_object_object_add(state, "indexStatus", json_tokener_parse("{\"phase\":\"ready\","
+        "\"processed\":120,\"total\":120,\"files\":118,\"functions\":603,\"structs\":72,\"macros\":0}"));
+    show_mcp(state);
+    g_assert_nonnull(strstr(gtk_button_get_label(GTK_BUTTON(mcp.index_button)), "Индекс готов"));
+    g_assert_cmpfloat(gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(index_view.bar)), ==, 1.);
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.totals[0])), ==, "118");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.totals[1])), ==, "603");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.totals[2])), ==, "72");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.totals[3])), ==, "0");
+
+    json_object_object_add(state, "indexStatus", json_tokener_parse("{\"phase\":\"error\"}"));
+    show_mcp(state);
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.phase)), ==, "Ошибка индексации");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(index_view.totals[0])), ==, "—");
+    json_object_object_add(state, "mode", json_object_new_string("edits"));
+    show_mcp(state);
+    g_assert_false(gtk_widget_get_visible(mcp.index_button));
+    g_assert_null(index_view.window);
+    g_assert_null(mcp.index_status);
+    json_object_object_add(state, "mode", json_object_new_string("index"));
+    show_mcp(state);
+    json_object_put(state);
+    gtk_button_clicked(GTK_BUTTON(mcp.index_button));
+    g_assert_nonnull(index_view.window);
+    g_assert_cmpuint(mcp.seq, ==, 0);
+}
+
 static void check_initial_tab(void) {
     GList *header = gtk_container_get_children(GTK_CONTAINER(gtk_widget_get_parent(ui.mcp)));
     gint position = g_list_index(header, ui.mcp);
@@ -330,6 +395,7 @@ static void check_initial_tab(void) {
     g_assert_false(gtk_widget_is_sensitive(mcp.start_edits));
     g_assert_false(gtk_widget_get_visible(mcp.enable_edits));
     g_assert_false(gtk_widget_get_visible(mcp.close));
+    g_assert_false(gtk_widget_get_visible(mcp.index_button));
     g_assert_true(gtk_widget_is_sensitive(ui.help));
     g_assert_true(gtk_widget_is_sensitive(ui.updates));
     g_assert_true(gtk_widget_get_visible(mcp.journal));
@@ -400,10 +466,12 @@ static gboolean exercise(gpointer arg) {
     } else if (phase == 4) {
         g_assert_false(gtk_widget_get_visible(mcp.preview));
         check_edit_session();
+        check_index_window();
         g_assert_false(gtk_widget_is_sensitive(ui.help));
         g_assert_false(gtk_widget_is_sensitive(ui.updates));
         gtk_button_clicked(GTK_BUTTON(ui.tabs[0]));
         g_assert_null(mcp.panel);
+        g_assert_null(index_view.window);
         g_assert_false(mcp.polling);
         g_assert_cmpuint(ui.mcp_cancel, >, 0);
     } else if (phase == 5) {
@@ -438,7 +506,7 @@ static gboolean exercise(gpointer arg) {
         g_assert_false(ui.busy);
         g_assert_true(gtk_widget_get_sensitive(ui.receive));
         gtk_widget_destroy(ui.window);
-        g_print("Linux GTK OK: embedded Node, updates, tabs, clipboard, MCP preview, sessions, log, "
+        g_print("Linux GTK OK: embedded Node, updates, tabs, clipboard, MCP preview, sessions, index window, log, "
                 "private folder preferences, receive and cancel.\n");
         return G_SOURCE_REMOVE;
     }

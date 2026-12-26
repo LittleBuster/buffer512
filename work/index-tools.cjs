@@ -6,7 +6,7 @@ const integer=(minimum,maximum)=>({type:'integer',minimum,maximum});
 const page={offset:integer(0,100000000),limit:integer(1,100)};
 const lookup={symbol,path,...page};
 const definitions=[
-  ['project_summary','Обзор локального индекса, каталоги и статистика. refresh запускает обновление с диска.',{refresh:{type:'boolean'}}],
+  ['project_summary','Прогресс (indexStatus), каталоги и статистика локального индекса. refresh запускает обновление с диска.',{refresh:{type:'boolean'}}],
   ['project_tree','Перечислить непосредственные подпапки и файлы проекта.',{path,...page}],
   ['file_outline','Сигнатуры, определения и строки символов в файле без тел функций.',{path,...page},['path']],
   ['get_function','Получить определение функции по имени. При совпадениях уточни path или line. offset и limit указаны в строках.',{...lookup,line:integer(1,10000000)},['symbol']],

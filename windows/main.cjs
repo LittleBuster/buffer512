@@ -83,7 +83,8 @@ async function ui(){
     const token=await services.loadToken().catch(()=>null);
     if(token){remembered=true;void updates({action:'updateLogin',text:token})}
   }
-  async function handle({action,seq,text,remember}){
+  async function handle({action,seq,text,remember,watch}){
+    if(action==='indexWatch')return {seq,indexStatus:services.indexMonitor.watch(watch===true)};
     if(['state','reset','clear','test','send','receive','copy','result','cancel'].includes(action)){
       const answer=await transfer({action,seq,text});
       if(answer.message)answer.message=hostText(answer.message);

@@ -750,3 +750,38 @@ test('Git pushes, fetches and pulls with an isolated local transport, including 
   assert.equal(git('rev-parse','HEAD'),local);
   assert.deepEqual(seen,['push','fetch','fetch','fetch','fetch']);
 });
+
+test('index window follows a session switch, external refresh and reopening the same working tree',async t=>{
+  const {createIndex}=require('./project-index.cjs');
+  const {createOperations}=require('./session-operations.cjs');
+  const {root,tmp,git,commit}=await fixture(t);
+  git('switch','-q','-c','feature');
+  commit('driver.c','#define CHIP 1\nint probe(void) { return CHIP; }\n','Add driver');
+  git('switch','-q','main');
+  const rootId=await projectIdentity(root);
+  const signal=new AbortController().signal;
+  const open=()=>createIndex(root,{rootId,home:tmp,signal});
+  const execute=createOperations({runGit,projectIdentity});
+  const ctx={root,rootId,signal,index:open()};
+  try{
+    const before=await ctx.index.query('project_summary');
+    assert.equal(before.indexStatus.files,1);
+    await execute(ctx,'git_switch',{branch:'feature'});
+    const next=await ctx.index.query('project_summary');
+    assert.equal(next.indexStatus.files,2);
+    assert.equal(next.indexStatus.functions,1);
+    assert.equal(next.indexStatus.macros,1);
+    assert.ok(next.revision>before.revision);
+    await ctx.index.close();
+    ctx.index=open();
+    const cached=await ctx.index.query('project_summary');
+    assert.equal(cached.revision,next.revision);
+    assert.equal(cached.indexStatus.functions,1);
+    git('switch','-q','main');
+    const refreshed=await ctx.index.query('project_summary',{refresh:true});
+    assert.equal(refreshed.indexStatus.files,1);
+    assert.equal(refreshed.indexStatus.functions,0);
+    assert.equal(refreshed.indexStatus.macros,0);
+    assert.ok(refreshed.revision>next.revision);
+  }finally{await ctx.index.close()}
+});

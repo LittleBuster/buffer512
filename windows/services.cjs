@@ -6,6 +6,7 @@ const {randomUUID} = require('node:crypto');
 // The portable app carries a flat, allowlisted copy of these modules.
 const source = basename(__dirname)==='windows' ? '../work/' : './';
 const {createActivity,sessionDirectory,privateFile,readPrivate} = require(source+'mcp-activity.cjs');
+const {createIndexMonitor} = require(source+'index-monitor.cjs');
 const {validateSnapshot} = require(source+'project.cjs');
 
 const project = {
@@ -117,7 +118,7 @@ function createServices(folder,safeStorage) {
     try{return activity.history().sort((a,b)=>a.start-b.start)}
     catch{return activity.list()}
   }
-  return {activity, entries, clearLog:activity.clear, vault:store(project),
+  return {activity, indexMonitor:createIndexMonitor(folder), entries, clearLog:activity.clear, vault:store(project),
     loadToken:credentials.load,saveToken:credentials.save,forgetToken:credentials.forget};
 }
 

@@ -2,6 +2,7 @@
 const {dirname,join}=require('node:path');
 const {execFile}=require('node:child_process');
 const {homedir}=require('node:os');
+const {createIndexMonitor}=require('./index-monitor.cjs');
 const {createActivity}=require('./mcp-activity.cjs');
 
 // The app launcher supplies a minimal, known environment. A standalone JS
@@ -23,7 +24,7 @@ function macServices(){
     });
   }
   return {
-    activity:createActivity(homedir()),
+    activity:createActivity(homedir()),indexMonitor:createIndexMonitor(),
     viewer:async()=>{
       try{return JSON.parse(await run(['--viewer-status'])).viewer}
       catch{return 'unknown'}

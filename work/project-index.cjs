@@ -5,7 +5,7 @@ const fs=require('node:fs/promises');
 const {join,basename}=require('node:path');
 const {homedir}=require('node:os');
 const {createHash}=require('node:crypto');
-const {setTimeout:pause}=require('node:timers/promises');
+const {setTimeout:pause,setImmediate:yieldToIO}=require('node:timers/promises');
 const {openEntry,readSource,relativeParts,isSource}=require('./project.cjs');
 const {projectIdentity}=require('./project-change.cjs');
 const {parseSource}=require('./c-outline.cjs');
@@ -116,23 +116,80 @@ function sourceRange(src,path,start,end,definition){
 
 function createIndex(root,{rootId,signal,home=homedir()}){
   let db,revision=0,reported=0,skipped=0,processed=0,building,failed=false,closed=false;
+  let phase,total,started,indexing,finished,counts;
   const check=()=>{signal?.throwIfAborted();if(closed)throw Error(unavailable)};
+  // The UI can poll even during a transaction. Only expose committed totals,
+  // never access SQLite from this synchronous snapshot.
+  function status(){
+    const now=finished??performance.now();
+    const rate=indexing!==null&&now>indexing?processed*1000/(now-indexing):0;
+    const eta=phase==='ready'?0:phase==='indexing'&&rate>0&&processed<total?
+      Math.ceil((total-processed)/rate):null;
+    return {phase,processed,total,rate:Math.round(rate*100)/100,eta,elapsed:Math.floor((now-started)/1000),
+      files:counts?.files??null,functions:counts?.functions??null,structs:counts?.structs??null,
+      macros:counts?.macros??null,skipped,revision};
+  }
   async function checkRoot(){
     check();
     if(await projectIdentity(root)!==rootId)throw Error(unavailable);
     check();
   }
+  async function walk(dir,prefix,depth,visit){
+    const entries=await fs.opendir(dir.anchor);
+    for await(const entry of entries){
+      check();
+      if(!entry.isDirectory()&&(!entry.isFile()||!isSource(entry.name)))continue;
+      const path=prefix+entry.name;
+      try{relativeParts(path)}catch{continue}
+      if(depth>=32){if(visit)skipped++;continue}
+      // Count metadata only, relative to a pinned directory. Never follow
+      // links or keep a list of candidates. Revalidate each entry on use.
+      if(!visit&&entry.isFile()){
+        const st=await fs.lstat(join(dir.anchor,entry.name)).catch(()=>null);
+        if(st?.isFile()&&st.nlink===1&&st.dev===dir.stat.dev&&st.size<=maxFile)processed++;
+        continue;
+      }
+      const node=await openEntry(dir,entry.name).catch(()=>null);
+      if(!node){if(visit)skipped++;continue}
+      try{
+        if(node.dir)await walk(node,path+'/',depth+1,visit);
+        else if(visit){
+          await visit(node,path);
+          if(node.stat.size<=maxFile){
+            processed++;
+            // Files can appear or disappear between the two traversals.
+            if(processed>total)total=processed;
+          }
+        }
+      }finally{await node.fd.close()}
+    }
+  }
   async function scan(paths){
+    started=performance.now();
+    finished=indexing=null;
+    phase=paths?'indexing':'counting';
+    total=paths?.size??null;
+    processed=0;
+    if(!paths)skipped=0;
     await checkRoot();
     db??=await database(root,rootId,home);
     check();
+    if(!paths){
+      await withPath(root,'.',node=>walk(node,'',0));
+      await checkRoot();
+      total=processed;
+      processed=0;
+    }
+    phase='indexing';
+    indexing=performance.now();
     db.exec('BEGIN IMMEDIATE');
+    try{await apply(paths)}catch(e){db.exec('ROLLBACK');throw e}
+  }
+  async function apply(paths){
     const before=db.prepare('SELECT revision FROM meta').get().revision;
     const next=before+1;
     let changed=!before;
     if(!revision)reported=before;
-    processed=0;
-    if(!paths)skipped=0;
     const missing=new Set();
     if(!paths)for(const {path} of db.prepare('SELECT path FROM files').iterate())missing.add(path);
     const find=db.prepare('SELECT id,stamp,sha FROM files WHERE path=?');
@@ -144,6 +201,24 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     const dep=db.prepare('INSERT INTO deps VALUES (?,?,?)');
     const ref=db.prepare('INSERT INTO uses VALUES (?,?,?)');
     const change=db.prepare('INSERT INTO changes VALUES (?,?,?)');
+    // Reuse committed totals on refresh and subtract only replaced/deleted
+    // files. On startup include cached files without re-parsing their text.
+    const reuse=counts&&revision===before;
+    const pending=reuse?{...counts}:{files:0,functions:0,structs:0,macros:0};
+    const symbols=db.prepare("SELECT count(*) FILTER(WHERE kind='function') functions,"+
+      "count(*) FILTER(WHERE kind='struct') structs,count(*) FILTER(WHERE kind='macro') macros FROM symbols WHERE file=?");
+    function cached(id,delta){
+      const {functions,structs,macros}=symbols.get(id);
+      pending.files+=delta;
+      pending.functions+=delta*functions;
+      pending.structs+=delta*structs;
+      pending.macros+=delta*macros;
+    }
+    if(paths&&!reuse){
+      // Another session may have committed between our passes.
+      for(const row of db.prepare('SELECT id FROM files').iterate())cached(row.id,1);
+    }
+    const adjust=paths||reuse;
     function record(path,kind){
       changed=true;
       if(before)change.run(next,path,kind);
@@ -151,10 +226,9 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     async function add(node,path){
       check();
       if(node.stat.size>maxFile){skipped++;return}
-      processed++;
       const file=find.get(path);
       const mark=stamp(node);
-      if(file?.stamp===mark){missing.delete(path);return}
+      if(file?.stamp===mark){missing.delete(path);if(!adjust)cached(file.id,1);return}
       let data,outline;
       try{
         data=await readSource(node);
@@ -163,60 +237,65 @@ function createIndex(root,{rootId,signal,home=homedir()}){
       check();
       const sha=digest(data);
       missing.delete(path);
-      if(file?.sha===sha){update.run(mark,node.stat.size,path);return}
-      if(file)drop.run(path);
+      if(file?.sha===sha){update.run(mark,node.stat.size,path);if(!adjust)cached(file.id,1);return}
+      if(file){
+        if(adjust)cached(file.id,-1);
+        drop.run(path);
+      }
       const id=insert.run(path,mark,node.stat.size,sha).lastInsertRowid;
+      pending.files++;
       if(outline){
-        for(const s of outline.symbols)sym.run(id,s.name,s.kind,s.line,s.end,s.signature);
+        for(const s of outline.symbols){
+          sym.run(id,s.name,s.kind,s.line,s.end,s.signature);
+          if(s.kind==='function')pending.functions++;
+          if(s.kind==='struct')pending.structs++;
+          if(s.kind==='macro')pending.macros++;
+        }
         for(const c of outline.calls)call.run(id,c.caller,c.callee,c.line);
         for(const h of outline.includes)dep.run(id,h.path,h.line);
         for(const r of outline.references)ref.run(id,r.name,r.line);
       }
       record(path,file?'modified':'added');
     }
-    async function walk(dir,prefix,depth){
-      const entries=await fs.opendir(dir.anchor);
-      for await(const entry of entries){
+    if(paths){
+      for(const path of paths){
         check();
-        if(!entry.isDirectory()&&(!entry.isFile()||!isSource(entry.name)))continue;
-        const path=prefix+entry.name;
-        try{relativeParts(path)}catch{continue}
-        if(depth>=32){skipped++;continue}
-        const node=await openEntry(dir,entry.name).catch(()=>null);
-        if(!node){skipped++;continue}
+        missing.add(path);
+        let found=false;
         try{
-          if(node.dir)await walk(node,path+'/',depth+1);
-          else await add(node,path);
-        }finally{await node.fd.close()}
+          await withPath(root,path,async node=>{found=true;if(!node.dir)await add(node,path)});
+        }catch(e){if(found)throw e}
+        processed++;
       }
+    }else await withPath(root,'.',node=>walk(node,'',0,add));
+    phase='finalizing';
+    total=processed;
+    let removed=0;
+    for(const path of missing){
+      if(++removed%256===0){await yieldToIO();check()}
+      if(adjust){
+        const file=find.get(path);
+        if(file)cached(file.id,-1);
+      }
+      if(drop.run(path).changes)record(path,'deleted');
     }
-    try{
-      if(paths){
-        for(const path of paths){
-          missing.add(path);
-          let found=false;
-          try{
-            await withPath(root,path,async node=>{found=true;if(!node.dir)await add(node,path)});
-          }catch(e){if(found)throw e}
-        }
-      }else await withPath(root,'.',node=>walk(node,'',0));
-      for(const path of missing)if(drop.run(path).changes)record(path,'deleted');
-      await checkRoot();
-      if(changed){
-        db.prepare('UPDATE meta SET revision=?').run(next);
-        db.prepare('DELETE FROM changes WHERE revision<=?').run(next-100);
-      }
-      db.exec('COMMIT');
-      revision=changed?next:before;
-      if(!before)reported=revision;
-    }catch(e){db.exec('ROLLBACK');throw e}
+    await checkRoot();
+    if(changed){
+      db.prepare('UPDATE meta SET revision=?').run(next);
+      db.prepare('DELETE FROM changes WHERE revision<=?').run(next-100);
+    }
+    db.exec('COMMIT');
+    counts=pending;
+    revision=changed?next:before;
+    if(!before)reported=revision;
   }
   function update(paths){
     const previous=building;
     const task=(async()=>{
       if(previous)await previous;
-      try{await scan(!revision||failed?null:paths);failed=false}
-      catch{failed=true}
+      try{await scan(!revision||failed?null:paths);failed=false;phase='ready'}
+      catch{failed=true;phase='error'}
+      finished=performance.now();
     })().finally(()=>{if(task===building)building=undefined});
     building=task;
     return task;
@@ -257,7 +336,7 @@ function createIndex(root,{rootId,signal,home=homedir()}){
       const totals=db.prepare('SELECT count(*) files,coalesce(sum(bytes),0) bytes FROM files').get();
       const kinds=db.prepare('SELECT kind,count(*) count FROM symbols GROUP BY kind ORDER BY kind').all();
       const directories=db.prepare("SELECT CASE WHEN instr(path,'/')=0 THEN '.' ELSE substr(path,1,instr(path,'/')-1) END folder,count(*) files FROM files GROUP BY folder ORDER BY files DESC,folder LIMIT 20").all();
-      return {project:basename(root),...totals,kinds,directories,skipped,analysis:'C/C++ lexical'};
+      return {project:basename(root),...totals,kinds,directories,skipped,analysis:'C/C++ lexical',indexStatus:status()};
     }
     case 'project_tree':{
       const prefix=!args.path||args.path==='.'?'':args.path+'/';
@@ -298,7 +377,7 @@ function createIndex(root,{rootId,signal,home=homedir()}){
       const definition=matches[0];
       const src=await currentFile(root,definition.path);
       if(src.sha256!==db.prepare('SELECT sha FROM files WHERE path=?').get(definition.path)?.sha){
-        update([definition.path]);
+        update(new Set([definition.path]));
         return {building:true,hint:'Файл изменён. Повтори запрос.'};
       }
       const start=definition.line+offset;
@@ -330,7 +409,7 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     if(building){
       const abort=new AbortController();
       try{await Promise.race([building,pause(1000,null,{signal:abort.signal})])}finally{abort.abort()}
-      if(building)return {building:true,processed};
+      if(building)return {building:true,processed,...(name==='project_summary'?{indexStatus:status()}:{})};
     }
     check();
     refreshPending=false;
@@ -348,6 +427,6 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     await building;
     if(db){db.close();db=undefined}
   }
-  return {query,invalidate,close};
+  return {query,status,invalidate,close};
 }
 module.exports={createIndex,databaseName};

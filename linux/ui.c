@@ -28,13 +28,18 @@ static struct {
     GtkWidget *listen, *inspect, *approve, *decline, *close, *listen_change, *apply_change;
     GtkWidget *heading, *notice, *folder, *summary, *prepare, *share, *probe, *actions;
     GtkWidget *options, *remember, *forget, *start_edits, *enable_edits, *mode, *git;
-    GtkWidget *journal, *clear, *table, *empty;
+    GtkWidget *journal, *clear, *table, *empty, *index_button;
     GtkListStore *rows;
-    struct json_object *events;
+    struct json_object *events, *index_status;
     char *root, *saved_root;
     guint seq, review_ticks;
     gboolean polling, saved_review, saving;
 } mcp;
+
+static struct {
+    GtkWidget *window, *phase, *percent, *bar, *processed, *skipped;
+    GtkWidget *eta, *elapsed, *rate, *totals[4], *note;
+} index_view;
 
 GtkWindow *ui_window(void) { return ui.window ? GTK_WINDOW(ui.window) : NULL; }
 
@@ -46,7 +51,7 @@ static const char css[] =
     "#clip512 label.muted, #clip512 button.flat label { color:#a1acb9; font-size:13px; }"
     "#clip512 label.value { font: bold 15px Monospace; }"
     "#clip512 label.title { font-size:16px; font-weight:bold; }"
-    "#clip512 label.bad, #clip512 #cancel label { color:#ffb1ab; }"
+    "#clip512 label.bad, #clip512 #cancel label, #clip512 button.bad label { color:#ffb1ab; }"
     "#clip512 label.good, #clip512 button.selected label { color:#83e5c1; }"
     "#clip512 label.live { color:#ffd793; background:#392c18; border-radius:7px; padding:7px 10px; }"
     "#clip512 button { background:#242b33; border:1px solid #3a434c; border-radius:8px;"
@@ -70,7 +75,9 @@ static const char css[] =
     "padding:4px 8px; min-height:18px; }"
     "#clip512 treeview header button label { color:#a1acb9; font-size:12px; }"
     "#clip512 progressbar trough { background:#303842; min-height:4px; border:0; }"
-    "#clip512 progressbar progress { background:#83e5c1; min-height:4px; border:0; }";
+    "#clip512 progressbar progress { background:#83e5c1; min-height:4px; border:0; }"
+    "#clip512 progressbar.index trough, #clip512 progressbar.index progress { min-height:8px; border-radius:4px; }"
+    "#clip512 progressbar.bad progress { background:#ffb1ab; }";
 
 static void style(GtkWidget *w, const char *name, gboolean active) {
     GtkStyleContext *ctx = gtk_widget_get_style_context(w);
@@ -660,6 +667,131 @@ static void mode_changed(GtkWidget *widget, gpointer unused) {
     set(mcp.notice, details);
 }
 
+static char *index_duration(int seconds) {
+    if (seconds >= 3600) return g_strdup_printf("%d ч %02d мин", seconds / 3600, seconds / 60 % 60);
+    if (seconds >= 60) return g_strdup_printf("%d мин %02d с", seconds / 60, seconds % 60);
+    return g_strdup_printf("%d с", seconds);
+}
+
+/* The window is a view of the existing MCP poll. It never requests work or changes consent. */
+static void render_index(void) {
+    Json *status = mcp.index_status;
+    const char *phase = str(status, "phase");
+    gboolean counting = g_str_equal(phase, "counting"), indexing = g_str_equal(phase, "indexing");
+    gboolean finalizing = g_str_equal(phase, "finalizing"), ready = g_str_equal(phase, "ready");
+    gboolean error = g_str_equal(phase, "error");
+    int processed = number(status, "processed"), total = number(status, "total");
+    gboolean measured = indexing && total > 0 && processed < total;
+    g_autofree char *percent = measured ? g_strdup_printf("%d %%", (int)(100LL * processed / total)) : NULL;
+    const char *summary = ready ? "Индекс готов" : error ? "Ошибка индексации" :
+        finalizing ? "Индекс · завершение" : counting ? "Индекс · подсчёт" :
+        indexing ? "Индекс · обработка" : "Индекс · запуск";
+    g_autofree char *title = measured ? g_strdup_printf("Индекс · %s  ↗", percent) : g_strconcat(summary, "  ↗", NULL);
+    if (g_strcmp0(gtk_button_get_label(GTK_BUTTON(mcp.index_button)), title))
+        gtk_button_set_label(GTK_BUTTON(mcp.index_button), title);
+    style(mcp.index_button, "selected", !error);
+    style(mcp.index_button, "bad", error);
+    if (!index_view.window) return;
+
+    set(index_view.phase, ready ? "Индекс готов" : error ? "Ошибка индексации" :
+        finalizing ? "Сохраняю индекс…" : counting ? "Считаю файлы…" :
+        indexing ? "Обрабатываю файлы…" : "Подготовка…");
+    style(index_view.phase, "good", ready);
+    style(index_view.phase, "bad", error);
+    set(index_view.percent, ready ? "100 %" : measured ? percent : "");
+    style(index_view.bar, "bad", error);
+    GtkProgressBar *bar = GTK_PROGRESS_BAR(index_view.bar);
+    if (ready) gtk_progress_bar_set_fraction(bar, 1);
+    else if (error || measured)
+        gtk_progress_bar_set_fraction(bar, total > 0 ? MIN(1., (double)processed / total) : 0);
+    else gtk_progress_bar_pulse(bar);
+
+    g_autofree char *count = counting ? g_strdup_printf("Найдено файлов %d", processed) :
+        get(status, "total") ? g_strdup_printf("Обработано %d из %d", processed, total)
+                             : g_strdup_printf("Обработано %d", processed);
+    g_autofree char *skipped = g_strdup_printf("Пропущено %d", number(status, "skipped"));
+    set(index_view.processed, status ? count : "Обработано —");
+    set(index_view.skipped, status ? skipped : "Пропущено —");
+    g_autofree char *elapsed = index_duration(number(status, "elapsed"));
+    g_autofree char *eta = index_duration(number(status, "eta"));
+    double rate = json_object_get_double(get(status, "rate"));
+    g_autofree char *speed = g_strdup_printf("%.*f", rate < 1 ? 2 : 1, rate);
+    set(index_view.elapsed, get(status, "elapsed") ? elapsed : "—");
+    set(index_view.eta, ready ? "0 с" : error ? "—" : finalizing ? "Завершение" :
+        !get(status, "eta") ? "Оцениваю…" : number(status, "eta") ? eta : "< 1 с");
+    set(index_view.rate, rate > 0 ? speed : "—");
+    static const char *keys[] = {"files", "functions", "structs", "macros"};
+    for (guint i = 0; i < G_N_ELEMENTS(keys); i++)
+        set(index_view.totals[i], get(status, keys[i]) ? str(status, keys[i]) : "—");
+    set(index_view.note, ready ? "Поиск по индексу доступен в сессии MCP." :
+        error ? "Не удалось построить индекс. Проверь папку проекта и перезапусти сессию." :
+        get(status, "files") ? "Показаны итоги предыдущей индексации. Можно закрыть окно." :
+        "Можно закрыть это окно. Индексация продолжится.");
+}
+
+static GtkWidget *index_metric(GtkWidget *row, const char *caption) {
+    GtkWidget *column = add(row, box(GTK_ORIENTATION_VERTICAL, 6, 0), TRUE);
+    add(column, label(caption, "muted", FALSE), FALSE);
+    return add(column, label("—", "value", FALSE), FALSE);
+}
+
+static void open_index_window(void) {
+    if (index_view.window) {
+        gtk_window_present(GTK_WINDOW(index_view.window));
+        return;
+    }
+    GtkWidget *window = index_view.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_widget_set_name(window, "clip512");
+    gtk_window_set_title(GTK_WINDOW(window), "Индекс проекта · Буфер 512");
+    gtk_window_set_transient_for(GTK_WINDOW(window), ui_window());
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(window), TRUE);
+    gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER_ON_PARENT);
+    gtk_window_set_default_size(GTK_WINDOW(window), 548, -1);
+    g_signal_connect(window, "destroy", G_CALLBACK(gtk_widget_destroyed), &index_view.window);
+    GtkWidget *body = box(GTK_ORIENTATION_VERTICAL, 16, 18);
+    gtk_container_add(GTK_CONTAINER(window), body);
+    GtkWidget *header = add(body, box(GTK_ORIENTATION_VERTICAL, 5, 0), FALSE);
+    add(header, label("Индекс C/C++", "brand", FALSE), FALSE);
+    GtkWidget *path = add(header, label(mcp.root, "muted", FALSE), FALSE);
+    gtk_label_set_ellipsize(GTK_LABEL(path), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_widget_set_tooltip_text(path, mcp.root);
+    GtkWidget *panel = add(body, box(GTK_ORIENTATION_VERTICAL, 13, 16), FALSE);
+    style(panel, "panel", TRUE);
+    GtkWidget *stage = add(panel, box(GTK_ORIENTATION_HORIZONTAL, 12, 0), FALSE);
+    index_view.phase = add(stage, label("", "title", FALSE), TRUE);
+    index_view.percent = add(stage, label("", "value", FALSE), FALSE);
+    style(index_view.percent, "good", TRUE);
+    index_view.bar = add(panel, gtk_progress_bar_new(), FALSE);
+    style(index_view.bar, "index", TRUE);
+    GtkWidget *counts = add(panel, box(GTK_ORIENTATION_HORIZONTAL, 12, 0), FALSE);
+    index_view.processed = add(counts, label("", NULL, FALSE), TRUE);
+    index_view.skipped = add(counts, label("", "muted", FALSE), FALSE);
+    add(panel, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE);
+    GtkWidget *times = add(panel, box(GTK_ORIENTATION_HORIZONTAL, 12, 0), FALSE);
+    gtk_box_set_homogeneous(GTK_BOX(times), TRUE);
+    index_view.eta = index_metric(times, "Осталось ≈");
+    style(index_view.eta, "good", TRUE);
+    index_view.elapsed = index_metric(times, "Прошло");
+    index_view.rate = index_metric(times, "Файлов в секунду");
+    add(panel, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE);
+    GtkWidget *totals = add(panel, box(GTK_ORIENTATION_HORIZONTAL, 12, 0), FALSE);
+    gtk_box_set_homogeneous(GTK_BOX(totals), TRUE);
+    static const char *titles[] = {"Файлы", "Функции", "Структуры", "Макросы"};
+    for (guint i = 0; i < G_N_ELEMENTS(titles); i++) index_view.totals[i] = index_metric(totals, titles[i]);
+    GtkWidget *footer = add(body, box(GTK_ORIENTATION_HORIZONTAL, 12, 0), FALSE);
+    index_view.note = add(footer, label("", "muted", TRUE), TRUE);
+    GtkWidget *close = add(footer, gtk_button_new_with_label("Закрыть"), FALSE);
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_widget_destroy), window);
+    render_index();
+    gtk_widget_show_all(window);
+}
+
+static void clear_index_window(void) {
+    if (index_view.window) gtk_widget_destroy(index_view.window);
+    if (mcp.index_status) json_object_put(mcp.index_status);
+    mcp.index_status = NULL;
+}
+
 static void show_mcp(Json *state) {
     journal_update(get(state, "log"));
     const char *phase = state ? str(state, "phase") : "idle";
@@ -672,6 +804,14 @@ static void show_mcp(Json *state) {
     gboolean error = g_str_equal(phase, "error"), done = g_str_equal(phase, "done");
     gboolean ready = g_str_equal(phase, "idle") || error || done;
     header_actions(ready && ui.ready);
+    gboolean has_index = editing && (g_str_equal(str(state, "mode"), "index") ||
+                                     g_str_equal(str(state, "mode"), "both"));
+    gtk_widget_set_visible(mcp.index_button, has_index);
+    if (has_index) {
+        if (mcp.index_status) json_object_put(mcp.index_status);
+        mcp.index_status = json_object_get(get(state, "indexStatus"));
+        render_index();
+    } else clear_index_window();
     gboolean retain = review && json_object_get_boolean(get(state, "saved"));
     gboolean still_reviewing = mcp.review_ticks &&
         ((request && gtk_widget_get_visible(mcp.inspect)) ||
@@ -829,6 +969,10 @@ static void mcp_folder_chosen(GtkDialog *chooser, gint response, gpointer unused
 
 static void mcp_click(GtkWidget *widget, const char *action) {
     if (!mcp.panel || !gtk_widget_is_sensitive(widget) || !gtk_widget_get_visible(widget)) return;
+    if (widget == mcp.index_button) {
+        open_index_window();
+        return;
+    }
     if (widget == mcp.forget) {
         if (!store_folder(NULL)) {
             set(mcp.status, "Не удалось удалить сохранённый путь на Ubuntu.");
@@ -885,6 +1029,7 @@ static void mcp_closed(GtkWidget *widget, gpointer unused) {
     (void)unused;
     /* A pending receive or preview must never update a reopened tab. */
     if (ui.window) ui.mcp_cancel = bridge_send("mcpCancel", NULL);
+    clear_index_window();
     g_free(mcp.root);
     g_free(mcp.saved_root);
     if (mcp.events) json_object_put(mcp.events);
@@ -903,6 +1048,8 @@ static void open_mcp(void) {
     style(ui.mcp, "selected", TRUE);
     GtkWidget *header = add(body, box(GTK_ORIENTATION_HORIZONTAL, 8, 0), FALSE);
     mcp.heading = add(header, label("", "title", FALSE), TRUE);
+    mcp.index_button = button(header, "mcpIndex", "Индекс  ↗", "selected");
+    gtk_widget_set_tooltip_text(mcp.index_button, "Открыть окно индексации проекта");
     mcp.probe = button(header, "mcpProbe", "Проверить связь", "flat");
     gtk_widget_set_tooltip_text(mcp.probe, "Проверить обмен с Mac без передачи кода");
     mcp.notice = add(body, label("", "muted", TRUE), FALSE);

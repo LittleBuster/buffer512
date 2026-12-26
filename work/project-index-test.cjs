@@ -18,9 +18,9 @@ function fixture(t){
     fs.mkdirSync(join(root,'src'),{recursive:true});
     return root;
   }
-  async function open(root){
+  async function open(root,signal){
     const rootId=await projectIdentity(root);
-    const s=createIndex(root,{rootId,home});
+    const s=createIndex(root,{rootId,home,signal});
     sessions.push(s);
     return {...s,db:join(home,'.cache','buffer512','indexes',databaseName(root,rootId))};
   }
@@ -30,6 +30,117 @@ function fixture(t){
 const header='typedef struct spi_device {\n  int id;\n} device_t;\n';
 const body='#include "chip.h"\n#define FLASH 42\nint probe(void) {\n  return FLASH; // PRIVATE_BODY_ONLY\n}\nint boot(void) { return probe(); }\n';
 const symbol='probe';
+test('progress counts only candidates and exposes the same phases while project_summary waits',async t=>{
+  const f=fixture(t),root=f.folder('progress');
+  for(const name of ['src/first.c','src/second.c','token.c','ignore.bin','.hidden.c'])fs.writeFileSync(join(root,name),body);
+  fs.writeFileSync(join(root,'large.c'),Buffer.alloc(1024*1024+1));
+  fs.symlinkSync(join(root,'src/first.c'),join(root,'link.c'));
+  fs.writeFileSync(join(root,'hard.c'),body);
+  fs.linkSync(join(root,'hard.c'),join(root,'alias.c'));
+  fs.mkdirSync(join(root,'build'));
+  fs.writeFileSync(join(root,'build/hidden.c'),body);
+  const gate=Promise.withResolvers(),lstat=fs.promises.lstat;
+  let index,finalizing;
+  t.mock.method(fs.promises,'lstat',async (path,options)=>{
+    const progress=index?.status();
+    if(progress?.phase==='indexing'&&progress.processed===1&&path.endsWith('.c'))await gate.promise;
+    if(progress?.phase==='finalizing')finalizing=progress;
+    return lstat(path,options);
+  });
+  index=await f.open(root);
+  try{
+    assert.deepEqual(index.status(),{phase:'counting',processed:0,total:null,elapsed:0,eta:null,rate:0,
+      revision:0,files:null,functions:null,structs:null,macros:null,skipped:0});
+    const {building,processed,indexStatus}=await index.query('project_summary');
+    assert.equal(building,true);
+    assert.equal(processed,1);
+    assert.equal(indexStatus.phase,'indexing');
+    assert.equal(indexStatus.processed,processed);
+    assert.equal(indexStatus.total,2);
+    assert.ok(indexStatus.rate>0&&Number.isInteger(indexStatus.eta)&&indexStatus.eta>0);
+    assert.ok(Number.isInteger(indexStatus.elapsed)&&indexStatus.elapsed>=0);
+    assert.equal(indexStatus.files,null);
+  }finally{gate.resolve()}
+  const summary=await index.query('project_summary');
+  assert.equal(finalizing.processed,2);
+  assert.equal(finalizing.files,null);
+  assert.deepEqual(summary.indexStatus,index.status());
+  assert.equal(summary.indexStatus.phase,'ready');
+  assert.equal(summary.indexStatus.eta,0);
+  assert.equal(summary.indexStatus.files,2);
+  assert.equal(summary.indexStatus.skipped,3);
+  assert.equal(summary.indexStatus.revision,summary.revision);
+});
+test('cached, refreshed and partial passes report committed totals without duplicate symbols',async t=>{
+  const f=fixture(t),root=f.folder('updates');
+  fs.writeFileSync(join(root,'driver.c'),body);
+  fs.writeFileSync(join(root,'chip.h'),header);
+  fs.writeFileSync(join(root,'binary.c'),'\0');
+  const first=await f.open(root);
+  const summary=await first.query('project_summary');
+  assert.equal(summary.indexStatus.total,3);
+  assert.equal(summary.indexStatus.skipped,1);
+  await first.close();
+  const {status,query,invalidate}=await f.open(root);
+  const verify=async (processed,files,functions,structs,macros,revision)=>{
+    const result=await query('project_summary');
+    const state=status();
+    assert.deepEqual(result.indexStatus,state);
+    assert.deepEqual(state,{...state,phase:'ready',total:processed,processed,files,functions,structs,macros,revision});
+    assert.equal(state.files,result.files);
+    assert.equal(state.revision,result.revision);
+    for(const kind of ['function','struct','macro'])
+      assert.equal(state[kind+'s'],result.kinds.find(row=>row.kind===kind)?.count??0);
+  };
+  await verify(3,2,2,1,1,summary.revision);
+  fs.writeFileSync(join(root,'driver.c'),'int changed(void) {return 1;}');
+  invalidate(['driver.c','driver.c']);
+  const updating=status();
+  assert.equal(updating.phase,'indexing');
+  assert.equal(updating.total,1);
+  assert.equal(updating.functions,2);
+  await verify(1,2,1,1,0,summary.revision+1);
+  fs.unlinkSync(join(root,'chip.h'));
+  fs.writeFileSync(join(root,'extra.c'),body);
+  invalidate(['chip.h','extra.c']);
+  await verify(2,2,3,0,1,summary.revision+2);
+  invalidate(['extra.c']);
+  invalidate(['driver.c']);
+  await verify(1,2,3,0,1,summary.revision+2);
+  fs.writeFileSync(join(root,'extra.c'),body.replaceAll('\n','\r\n'));
+  const refreshed=await query('project_summary',{refresh:true});
+  assert.equal(refreshed.indexStatus.skipped,1);
+  await verify(3,2,3,0,1,summary.revision+2);
+  for(const name of ['extra.c','driver.c','binary.c'])fs.unlinkSync(join(root,name));
+  invalidate();
+  await verify(0,0,0,0,0,summary.revision+3);
+  assert.equal(status().rate,0);
+  assert.equal(status().skipped,0);
+});
+test('cancellation during finalization keeps the committed revision and rolls back changes',async t=>{
+  const f=fixture(t),root=f.folder('cancel'),control=new AbortController();
+  const path=join(root,'src/main.c');
+  fs.writeFileSync(path,body);
+  const index=await f.open(root,control.signal);
+  const {revision}=await index.query('project_summary');
+  fs.writeFileSync(path,header);
+  const lstat=fs.promises.lstat;
+  t.mock.method(fs.promises,'lstat',async (...args)=>{
+    if(index.status().phase==='finalizing')control.abort();
+    return lstat(...args);
+  });
+  index.invalidate(['src/main.c']);
+  await assert.rejects(index.query('project_summary'));
+  await index.close();
+  assert.equal(control.signal.aborted,true);
+  assert.equal(index.status().phase,'error');
+  assert.equal(index.status().eta,null);
+  assert.equal(index.status().revision,revision);
+  assert.equal(index.status().functions,2);
+  fs.writeFileSync(path,body);
+  const restored=await f.open(root);
+  assert.equal((await restored.query('project_summary')).revision,revision);
+});
 test('all fourteen project tools use the local index and selectively read bodies',async t=>{
   const f=fixture(t),root=f.folder('a'),path='src/main.c';
   fs.writeFileSync(join(root,path),body.replaceAll('\n','\r\n'));
@@ -119,6 +230,12 @@ test('excluded files, bad paths, a changed root and symlinked databases fail clo
   fs.renameSync(db,db+'.old');fs.symlinkSync(db+'.old',db);
   const blocked=await f.open(root);
   await assert.rejects(blocked.query('project_summary'));
+  assert.equal(blocked.status().phase,'error');
+  fs.unlinkSync(db);
+  fs.renameSync(db+'.old',db);
+  const retry=await blocked.query('project_summary',{refresh:true});
+  assert.equal(retry.indexStatus.phase,'ready');
+  assert.equal(retry.indexStatus.files,0);
   const check=f.folder('dir'),s=await f.open(check);
   await s.query('project_summary');
   fs.renameSync(check,check+'-old');fs.mkdirSync(check);

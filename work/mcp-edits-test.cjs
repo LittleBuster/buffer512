@@ -7,6 +7,7 @@ const {tmpdir}=require('node:os');
 const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
 const {createActivity}=require('./mcp-activity.cjs');
+const {createIndexMonitor}=require('./index-monitor.cjs');
 const {createSessionClient,createSessionGuest}=require('./mcp-session.cjs');
 const {createEditGuest}=require('./mcp-edits.cjs');
 const {prepareChange,projectIdentity}=require('./project-change.cjs');
@@ -39,7 +40,8 @@ function fixture(t,opts={}) {
   function client(side){
     const activity=createActivity();
     activities.push(activity);
-    const invoke=createSessionClient(board(side),{...options,activity,sessionEditsOnly:true});
+    const indexMonitor=opts.monitor?createIndexMonitor(temp):undefined;
+    const invoke=createSessionClient(board(side),{...options,activity,sessionEditsOnly:true,indexMonitor});
     return (name,args={})=>invoke(name,args,control.signal);
   }
   const call=client('a');
@@ -414,4 +416,98 @@ test('each cached read is checked on Ubuntu, stats match frame bytes, a new pair
   await activate();
   assert.equal(JSON.parse(await f.call('transfer_stats')).cacheEntries,0);
   await f.call('end_edit_session');
+});
+
+const sampleStatus={phase:'indexing',processed:9,total:12,rate:1.5,eta:2,elapsed:6,
+  files:null,functions:null,structs:null,macros:null,skipped:0,revision:0};
+async function until(predicate){
+  const limit=Date.now()+1500;
+  while(!predicate()){
+    if(Date.now()>limit)throw Error('No index progress');
+    await pause(5);
+  }
+}
+
+test('live index watch shares only counters, yields to commands and stops on close and completion',async t=>{
+  let status={...sampleStatus},queries=0;
+  const f=fixture(t,{monitor:true,timing:{probeInterval:20,probeWait:100},createIndex:()=>({
+    status:()=>({...status,privatePath:'PRIVATE_PATH'}),
+    async query(){queries++;return {indexStatus:status}},
+    async close(){}
+  })});
+  const gui=createIndexMonitor(f.temp);
+  await f.pair();
+  assert.equal((await f.send()).indexStatus,undefined);
+  await f.send('mcpEnableIndex');
+  assert.equal((await f.wait('editing')).indexStatus.processed,9);
+  const frames=()=>f.writes.a.filter(x=>x.startsWith('B512 INDEX? '));
+  await pause(60);
+  assert.equal(frames().length,0);
+  assert.equal(gui.watch(true),null);
+  await until(()=>gui.watch(true)?.processed===9);
+  const {updatedAt,...reported}=gui.watch(false);
+  assert.ok(Number.isSafeInteger(updatedAt));
+  assert.deepEqual(reported,status);
+  assert.equal(queries,0);
+  const count=frames().length;
+  await pause(70);
+  assert.equal(frames().length,count);
+  assert.doesNotMatch(f.writes.guest.join(' '),/PRIVATE_PATH/);
+  const local=fs.readFileSync(join(f.temp,'Session','index.json'),'utf8');
+  assert.doesNotMatch(local,/PRIVATE_PATH/);
+  assert.ok(!local.includes(frames()[0].split(' ')[2]));
+  const replies=f.writes.guest.length;
+  f.clip.text=frames()[0];
+  await pause(35);
+  assert.equal(f.writes.guest.length,replies,'a replay must not elicit a second reply');
+  f.clip.text=frames()[0].replace(' 1 ',' 9 ');
+  await pause(35);
+  assert.equal(f.writes.guest.length,replies,'invalid signature');
+  f.clip.text='Пользователь скопировал текст';
+  gui.watch(true);
+  await pause(60);
+  assert.equal(f.clip.text,'Пользователь скопировал текст');
+  status={...status,processed:10};
+  assert.equal(JSON.parse(await f.call('project_summary')).indexStatus.processed,10);
+  assert.equal(gui.watch(true).processed,10);
+  assert.equal(queries,1);
+  status={...status,phase:'ready',processed:12,files:12,eta:0,functions:73,structs:5,macros:140,revision:1};
+  await until(()=>gui.watch(true)?.phase==='ready');
+  const end=frames().length;
+  await pause(70);
+  assert.equal(frames().length,end);
+  assert.equal(gui.watch(true).macros,140);
+  await f.call('end_edit_session');
+  assert.equal((await f.wait('done')).indexStatus,undefined);
+  assert.equal(gui.watch(false),null);
+});
+
+test('missing index permission or lost progress never closes a session or consumes a command number',async t=>{
+  const f=fixture(t,{monitor:true,timing:{probeInterval:20,probeWait:80}});
+  const gui=createIndexMonitor(f.temp);
+  await f.enable();
+  assert.equal((await f.send()).indexStatus,undefined);
+  gui.watch(true);
+  await until(()=>f.clip.text.startsWith('B512 INDEX? '));
+  const result=await f.call('create_file',example);
+  assert.match(result,/применено/);
+  assert.equal(gui.watch(false),null);
+  assert.ok(!f.writes.guest.some(s=>s.startsWith('B512 INDEX ')));
+  assert.equal(fs.readFileSync(f.path,'utf8'),example.content);
+  await f.call('end_edit_session');
+});
+
+test('Ubuntu revocation during progress clears the watch and stops further probes',async t=>{
+  const f=fixture(t,{monitor:true,timing:{probeInterval:20,probeWait:100},
+    createIndex:()=>({status:()=>sampleStatus,async close(){}})});
+  const gui=createIndexMonitor(f.temp);
+  await f.pair();
+  await f.send('mcpEnableIndex');
+  await until(()=>gui.watch(true)?.phase==='indexing');
+  await f.send('mcpCancel');
+  assert.match(f.clip.text,/^B512 STOP /);
+  await until(()=>gui.watch(true)===null);
+  const sent=f.writes.a.length;
+  await pause(70);
+  assert.equal(f.writes.a.length,sent);
 });

@@ -342,14 +342,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
             else { reply(["seq": seq, "nativeNotice": "Не удалось открыть браузер."]) }
         case "updates", "updateState", "state", "test", "reset", "result", "clear", "cancel", "receive":
             send(seq, action)
+        case "indexWatch": send(seq, action, watch: request["watch"] as? Bool ?? false)
         case "send", "copy": send(seq, action, request["text"] as? String)
         default: reply(["seq": seq, "error": "Неизвестная команда."])
         }
     }
 
-    private func send(_ seq: Int, _ action: String, _ text: String? = nil) {
+    private func send(_ seq: Int, _ action: String, _ text: String? = nil, watch: Bool? = nil) {
         var obj: [String: Any] = ["seq": seq, "action": action]
         if let text { obj["text"] = text }
+        if let watch { obj["watch"] = watch }
         guard let writer = childInput?.fileHandleForWriting,
               var data = try? JSONSerialization.data(withJSONObject: obj, options: [.withoutEscapingSlashes])
         else { return }

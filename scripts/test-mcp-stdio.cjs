@@ -225,7 +225,7 @@ async function main(){
     assert.ok((await waitFor('confirmEdits')).request.includes(code));
     changeDecision=true;
     await guest('mcpEnableBothGit');
-    await waitFor('editing');
+    assert.ok((await waitFor('editing')).indexStatus);
     async function indexed(name,args){
       for(let attempt=0;attempt<6;attempt++){
         const reply=await invoke(name,args);
@@ -235,7 +235,10 @@ async function main(){
       }
       assert.fail(name+' still building for the test project');
     }
-    await indexed('project_summary');
+    const summary=JSON.parse(await indexed('project_summary'));
+    assert.equal(summary.indexStatus.phase,'ready');
+    assert.equal(summary.indexStatus.functions,1);
+    assert.deepEqual((await guest('mcpState')).indexStatus,summary.indexStatus);
     const first=await indexed('get_function',symbol);
     assert.match(first,/return 17;/);
     assert.equal(await indexed('get_function',symbol),first);
