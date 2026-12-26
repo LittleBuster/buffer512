@@ -64,10 +64,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-22.04, target: ubuntu, arch: x64, artifact: Clip512-linux-x86_64.AppImage}
-          - {os: macos-15, target: mac-arm, arch: arm64, mac: arm64, artifact: Clip512-macOS-arm64.dmg}
-          - {os: macos-15-intel, target: mac-intel, arch: x64, mac: x86_64, artifact: Clip512-macOS-x86_64.dmg}
-          - {os: windows-2025, target: windows, arch: x64, artifact: Clip512-Windows-x86_64.exe}
+          - {os: ubuntu-22.04, target: ubuntu, arch: x64, artifact: Buffer512-linux-x86_64.AppImage}
+          - {os: macos-15, target: mac-arm, arch: arm64, mac: arm64, artifact: Buffer512-macOS-arm64.dmg}
+          - {os: macos-15-intel, target: mac-intel, arch: x64, mac: x86_64, artifact: Buffer512-macOS-x86_64.dmg}
+          - {os: windows-2025, target: windows, arch: x64, artifact: Buffer512-Windows-x86_64.exe}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -167,7 +167,7 @@ jobs:
         working-directory: packages
         run: |
           set -euo pipefail
-          sha256sum Clip512-linux-x86_64.AppImage Clip512-macOS-{arm64,x86_64}.dmg Clip512-Windows-x86_64.exe > SHA256SUMS.txt
+          sha256sum Buffer512-linux-x86_64.AppImage Buffer512-macOS-{arm64,x86_64}.dmg Buffer512-Windows-x86_64.exe > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
       - name: Record the tested version on main and tag it
         if: github.ref == 'refs/heads/main'
@@ -184,7 +184,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if ! git diff --cached --quiet; then git commit -m "Release $tag" -- VERSION; fi
-          git tag -a "$tag" -m "Буфер 512 · $tag"
+          git tag -a "$tag" -m "Buffer512 · $tag"
           # Atomically reject stale merges or conflicting tags. Never force-push.
           git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag"
       - name: Publish all four assets and checksums
@@ -193,5 +193,5 @@ jobs:
           set -euo pipefail
           tag="v$RELEASE_VERSION"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Буфер 512 · $tag" --notes "На Mac открой DMG для своего процессора и перенеси «Буфер 512» в «Программы». На Windows запусти установщик EXE. На Linux разреши выполнение AppImage. Обнови оба приложения и при необходимости путь к серверу MCP в Codex. [Инструкция](https://github.com/LittleBuster/buffer512/blob/$tag/README.md)." \
-            Clip512-linux-x86_64.AppImage Clip512-macOS-{arm64,x86_64}.dmg Clip512-Windows-x86_64.exe SHA256SUMS.txt
+            --title "Buffer512 · $tag" --notes "На Mac открой DMG для своего процессора и перенеси «Buffer512» в «Программы». На Windows запусти установщик EXE. На Linux разреши выполнение AppImage. Обнови оба приложения и при необходимости путь к серверу MCP в Codex. [Инструкция](https://github.com/LittleBuster/buffer512/blob/$tag/README.md)." \
+            Buffer512-linux-x86_64.AppImage Buffer512-macOS-{arm64,x86_64}.dmg Buffer512-Windows-x86_64.exe SHA256SUMS.txt

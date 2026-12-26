@@ -38,7 +38,7 @@ function serveMcp({version,tools,call,input=process.stdin,output=process.stdout}
   async function invoke(id,params,progressToken){
     const job=active={id,controller:new AbortController()};
     const signal=job.controller.signal;
-    let progress=0,last=-Infinity,stage='Ожидаю ответ в «Буфер 512» на Ubuntu.';
+    let progress=0,last=-Infinity,stage='Ожидаю ответ в «Buffer512» на Ubuntu.';
     function report(message){
       if(progressToken===undefined||active!==job||signal.aborted||closed)return;
       if(typeof message==='string' && message)stage=message.slice(0,240);

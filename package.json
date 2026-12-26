@@ -1,7 +1,7 @@
 {
-  "name": "clip512",
-  "productName": "Буфер 512",
-  "desktopName": "clip512.desktop",
+  "name": "buffer512",
+  "productName": "Buffer512",
+  "desktopName": "buffer512.desktop",
   "version": "0.0.0",
   "private": true,
   "description": "Синхронизация буфера, передача кода и MCP для удалённого рабочего стола",

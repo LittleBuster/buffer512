@@ -5,9 +5,12 @@ assert.ok(['arm64','x86_64'].includes(arch),'MAC_ARCH must be arm64 or x86_64');
 const temp=fs.mkdtempSync(path.join(work,'mock-board-'));
 process.on('exit',()=>fs.rmSync(temp,{force:true,recursive:true}));
 // Test the exact artifact downloaded by users, including executable bits and signature.
-const app='Буфер 512.app',bundle=path.join(temp,app),root=path.join(bundle,'Contents');
-const image=path.join(work,'../outputs/Clip512-macOS-'+arch+'.dmg');
+const app='Buffer512.app',bundle=path.join(temp,app),root=path.join(bundle,'Contents');
+const image=path.join(work,'../outputs/Buffer512-macOS-'+arch+'.dmg');
 execFileSync('hdiutil',['verify','-quiet',image]);
+function verifySignature(target){
+  execFileSync('codesign',['--verify','--strict','--deep','--verbose=1',target],{stdio:'inherit'});
+}
 function copyApp(volume){
   for(const name of ['.DS_Store','.background.tiff']){
     assert.ok(fs.statSync(path.join(volume,name)).size>0,name+' missing from DMG');
@@ -15,26 +18,28 @@ function copyApp(volume){
   execFileSync('ditto',[path.join(volume,app),bundle]);
 }
 if(process.env.DMG_7ZZ&&!process.env.CI){
-  // Local builds on hosts where virtual disk devices are unavailable.
+  // 7-Zip can discard FinderInfo. Only a native mount tests DMG metadata.
+  console.warn('Extraction smoke test only: the signature on the mounted DMG is unverified.');
   const extract=(...args)=>execFileSync(process.env.DMG_7ZZ,args,{encoding:'utf8'});
   const entries=extract('l','-slt',image).split(/\r?\n\r?\n/);
-  assert.ok(entries.some(item=>item.includes('Path = Буфер 512/Applications\n')&&item.includes('Mode = l')));
+  assert.ok(entries.some(item=>item.includes('Path = Buffer512/Applications\n')&&item.includes('Mode = l')));
   assert.equal(extract('x','-so',image,'*/Applications'),'/Applications');
   extract('x','-y','-o'+temp,image,'-x!*/Applications');
-  copyApp(path.join(temp,'Буфер 512'));
+  copyApp(path.join(temp,'Buffer512'));
 }else{
   const mount=path.join(temp,'volume');
   fs.mkdirSync(mount);
   execFileSync('hdiutil',['attach','-nobrowse','-readonly','-mountpoint',mount,image]);
   try{
     assert.equal(fs.readlinkSync(path.join(mount,'Applications')),'/Applications');
+    verifySignature(path.join(mount,app));
     copyApp(mount);
   }finally{
     execFileSync('hdiutil',['detach',mount]);
   }
 }
-execFileSync('codesign',['--verify','--strict','--deep',bundle]);
-const binary=path.join(root,'MacOS','Clip512');
+verifySignature(bundle);
+const binary=path.join(root,'MacOS','Buffer512');
 const framework=path.join(root,'Frameworks','Electron Framework.framework','Electron Framework');
 for(const file of [binary,framework]){
   const cpu=execFileSync('lipo',['-archs',file],{encoding:'utf8'}).trim();
@@ -42,7 +47,11 @@ for(const file of [binary,framework]){
 }
 const version=fs.readFileSync(path.join(work,'../VERSION'),'utf8').trim();
 const info=key=>execFileSync('plutil',['-extract',key,'raw','-o','-',path.join(root,'Info.plist')],{encoding:'utf8'}).trim();
-assert.equal(info('CFBundleExecutable'),'Clip512');
+assert.equal(info('CFBundleExecutable'),'Buffer512');
+assert.equal(info('CFBundleDisplayName'),'Buffer512');
+assert.equal(info('CFBundleName'),'Buffer512');
+const helpers=fs.readdirSync(path.join(root,'Frameworks')).filter(name=>name.endsWith('.app'));
+assert.ok(helpers.includes('Buffer512 Helper.app')&&helpers.every(name=>name.startsWith('Buffer512 Helper')));
 assert.equal(info('CFBundleShortVersionString'),version);
 assert.equal(info('CFBundleIdentifier'),'local.clip512.desktop');
 const env={HOME:temp,PATH:'/usr/bin:/bin',LANG:'en_US.UTF-8'};

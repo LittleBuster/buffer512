@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Буфер 512</title>
+<title>Buffer512</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--bg:#101317;--panel:#191e24;--line:#303640;--mint:#83e5c1;--muted:#a1acb9;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
@@ -12,7 +12,7 @@ main{width:min(1040px,95%);height:100vh;margin:0 auto;padding-block:clamp(10px,2
 header,footer,.row,button,.bar,h1,h2,.status{display:flex;align-items:center;gap:10px}
 header{margin-bottom:clamp(10px,2.4vh,20px);flex-wrap:wrap}
 h1,h2{margin:0;font-size:21px;letter-spacing:-.7px;font-weight:650}
-h1 b{font:600 19px var(--mono);color:var(--mint);margin-left:-5px}
+h1 b{font:inherit;color:var(--mint)}
 h1 svg{color:var(--mint);width:32px;height:32px;margin-right:2px}
 svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 button{background:#242b33;border:1px solid #3a434c;color:inherit;padding:10px 15px;border-radius:9px;font:550 14px/1.4 system-ui,sans-serif;justify-content:center;cursor:pointer}
@@ -226,7 +226,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </style>
 <main>
 <header>
-<h1 class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10h22l-5-5m5 17H5l5 5M5 15v2m22-2v2" stroke-width="2.6"/></svg>Буфер <b>512</b></h1>
+<h1 class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10h22l-5-5m5 17H5l5 5M5 15v2m22-2v2" stroke-width="2.6"/></svg><span>Buffer<b>512</b></span></h1>
 <nav aria-label="Режим работы">
 <button id="mcpTab" aria-pressed="true" aria-controls="mcpPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>MCP</button>
 <button id="editorTab" aria-pressed="false" aria-controls="editorPanel"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Код</button>
@@ -353,7 +353,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <p id="releaseVersions"></p>
 <div role="status" id="releaseStatus">Получаю информацию…</div>
 </div>
-<p id="releaseInstructions">Для доступа к приватным релизам нужен fine-grained token GitHub только для <code>LittleBuster/buffer512</code> с правом <code>Contents — Read-only</code>.</p>
+<p id="releaseInstructions">Для проверки обновлений в приложении нужен fine-grained token GitHub только для <code>LittleBuster/buffer512</code> с правом <code>Contents — Read-only</code>.</p>
 <p>Если запомнить токен, приложение проверит обновления при запуске. Для передачи кода вход в GitHub не нужен.</p>
 <small id="releaseNotice" role="alert"></small>
 <div class="row actions">
@@ -582,7 +582,7 @@ function showRelease(reply){
  $('buildVersion').textContent=fresh?'↑ '+u.latest:'v'+u.current;
  $('updates').title=fresh?'Доступна версия '+u.latest:'Обновления';
  $('updates').setAttribute('aria-label',$('updates').title);
- $('releaseVersions').textContent='Буфер 512 · '+u.current+(u.latest?'   /   GitHub · '+u.latest:'');
+ $('releaseVersions').textContent='Buffer512 · '+u.current+(u.latest?'   /   GitHub · '+u.latest:'');
  $('releaseStatus').textContent=u.message;
  releaseControls();
  clearTimeout(releaseTimer);

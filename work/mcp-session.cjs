@@ -66,7 +66,7 @@ function createSessionGuest(board,options){
       if(ack.nonce!==nonce||typeof ack.ok!=='boolean'||typeof ack.stored!=='boolean')throw mismatch();
       if(!ack.ok)throw Error('Mac не принял снимок. Проверь сообщение в Codex.');
       if(ack.stored!==ctx.saved)throw mismatch();
-      finish(ctx,'done',check?'Буфер 512 на Mac ответил. Связь работает в обе стороны.':
+      finish(ctx,'done',check?'Buffer512 на Mac ответил. Связь работает в обе стороны.':
         ctx.saved?'Зашифрованный снимок сохранён на Mac.':'Снимок открыт в памяти MCP на Mac до закрытия проекта или выхода из MCP.',ctx.saved);
     });
   }
@@ -143,7 +143,7 @@ function createSessionClient(board,options={}){
     return saved;
   }
   function contact(version){
-    lastContact='Буфер 512 '+version+' · '+new Date().toISOString();
+    lastContact='Buffer512 '+version+' · '+new Date().toISOString();
   }
   async function recognize(ctx,report){
     if(board.backend==='missing')throw Error('На Mac нет доступа к буферу обмена.');

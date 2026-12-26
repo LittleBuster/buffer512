@@ -118,7 +118,7 @@ test('Probe uses a fresh invitation, reads no project, exposes no files and logs
   const s=await f.wait('done');
   assert.equal(s.log.length,1);
   assert.equal(s.log[0].status,'done');
-  assert.match(await f.call('project_status'),/Буфер 512 1\.4\.0/);
+  assert.match(await f.call('project_status'),/Buffer512 1\.4\.0/);
   await assert.rejects(f.call('check_connection'),/Приглашение/);
   assert.equal(f.data.prepared,0);
   assert.equal(f.data.stored,null);

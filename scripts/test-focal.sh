@@ -11,7 +11,7 @@ RUN apt-get -o Acquire::Retries=3 update && \
 WORKDIR /src
 DOCKER
 )
-artifact=outputs/Clip512-linux-x86_64.AppImage
+artifact=outputs/Buffer512-linux-x86_64.AppImage
 docker run --rm --network=none --user "$(id -u):$(id -g)" \
     -v "$PWD/$artifact:/src/$artifact:ro" -v "$PWD/scripts:/src/scripts:ro" \
     "$image" bash -euc '

@@ -7,6 +7,7 @@ const {build,Platform,Arch}=require('electron-builder');
 const {extractFile,listPackage}=require('@electron/asar');
 const root=path.resolve(__dirname,'..');
 const output=path.join(root,'outputs');
+const {productName}=require('../package.json');
 const nsis='1.2.1';
 const icon='assets/desktop.png';
 const modules=['desktop/*.cjs','work/*.cjs','!work/*-test.cjs','!work/ui-electron-smoke.cjs','work/ui.html','assets/clip512.png'];
@@ -63,7 +64,7 @@ async function main(target,flag,...other){
   try{
     await build({projectDir:root,targets:targets[target],publish:'never',config:{
       ...await localRuntime(target,arch),
-      appId:'local.clip512.desktop',productName:'Буфер 512',extraMetadata:{version},
+      appId:'local.clip512.desktop',productName,extraMetadata:{version},
       directories:{output},toolsets:{appimage:'1.0.3',nsis},asar:true,npmRebuild:false,files:modules,
       async afterPack({appOutDir,packager}){
         const resources=packager.getResourcesDir(appOutDir);
@@ -72,6 +73,7 @@ async function main(target,flag,...other){
         const files=listPackage(asar).map(file=>file.replaceAll('\\','/').replace(/^\//,''));
         const manifest=JSON.parse(extractFile(asar,'package.json'));
         assert.equal(manifest.version,version);
+        assert.equal(manifest.productName,'Buffer512');
         for(const entry of [manifest.main,'desktop/preload.cjs','desktop/services.cjs','desktop/worker.cjs',
             'work/ui.html','work/mcp-session.cjs','work/project-index.cjs','assets/clip512.png'])
           assert.ok(files.includes(entry),'Missing packaged file '+entry);
@@ -79,17 +81,17 @@ async function main(target,flag,...other){
         if(target==='linux')for(const file of linuxAssets)await fs.access(path.join(resources,'llvm',file));
         if(target==='mac')bundle=path.resolve(resources,'../..');
       },
-      mac:{icon,executableName:'Clip512',identity:'-',hardenedRuntime:false,notarize:false,
+      mac:{icon,executableName:productName,identity:'-',hardenedRuntime:false,notarize:false,
         category:'public.app-category.developer-tools',
         extendInfo:{NSPasteboardUsageDescription:'Для передачи кода приложение читает и записывает части текста через буфер обмена.'}},
-      win:{icon,executableName:'Clip512',signExecutable:false,artifactName:'Clip512-Windows-x86_64.exe'},
+      win:{icon,executableName:productName,signExecutable:false,artifactName:'Buffer512-Windows-x86_64.exe'},
       nsis:{oneClick:true,perMachine:false,allowElevation:false,runAfterFinish:false,createDesktopShortcut:false,
-        createStartMenuShortcut:true,shortcutName:'Буфер 512',deleteAppDataOnUninstall:false},
-      linux:{icon,executableName:'clip512',syncDesktopName:true,category:'Development',artifactName:'Clip512-linux-x86_64.AppImage',
+        createStartMenuShortcut:true,shortcutName:productName,deleteAppDataOnUninstall:false},
+      linux:{icon,executableName:'buffer512',syncDesktopName:true,category:'Development',artifactName:'Buffer512-linux-x86_64.AppImage',
         extraResources:[{from:'outputs/llvm',to:'llvm',filter:linuxAssets}]}
     }});
     if(target==='mac'){
-      const binary=path.join(bundle,'Contents/MacOS/Clip512');
+      const binary=path.join(bundle,'Contents/MacOS/Buffer512');
       const cpu=arch==='x64'?'x86_64':arch;
       assert.equal(execFileSync('lipo',['-archs',binary],{encoding:'utf8'}).trim(),cpu);
       execFileSync('bash',['scripts/dmg.sh',bundle,cpu],{stdio:'inherit'});
