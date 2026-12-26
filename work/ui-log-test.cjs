@@ -131,7 +131,7 @@ test('MCP defaults to all permissions and offers independent control of each gro
     mcpAutoGit:gitTools.filter(t=>gitReadOnly(t.name)),
     mcpAutoGitWrite:gitTools.filter(t=>!gitReadOnly(t.name))
   };
-  const path='C:\\Программы\\Буфер 512.exe';
+  const path='C:\\Программы\\Buffer512.exe';
   const map={},lookup=id=>map[id]??={};
   const ids=Object.keys(groups);
   assert.deepEqual([...Object.values(groups).flat().map(t=>t.name),'batch_query'].sort(),allTools.map(t=>t.name).sort());

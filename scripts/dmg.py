@@ -1,4 +1,4 @@
-"""Lay out the signed Electron bundle and Applications shortcut without mounting the image."""
+"""Package the signed Electron bundle and Applications shortcut in a Finder-ready DMG."""
 from datetime import datetime, timezone
 from pathlib import Path
 import os
@@ -22,9 +22,9 @@ def run(*args):
     sp.run(args, check=True)
 
 
-volume = 'Буфер 512'
+volume = 'Buffer512'
 name = volume + '.app'
-archive = f'Clip512-macOS-{arch}.dmg'
+archive = f'Buffer512-macOS-{arch}.dmg'
 
 
 def build_image(image, destination):
@@ -54,10 +54,10 @@ def build_image(image, destination):
         store['.']['icvl'] = ('type', b'icnv')
         store[name]['Iloc'] = (150, 170)
         store['Applications']['Iloc'] = (490, 170)
-    layout = image.parent / 'layout.dmg'
-    run('hdiutil', 'makehybrid', '-hfs', '-hfs-volume-name', volume,
-        '-hfs-openfolder', image, '-o', layout, image)
-    run('hdiutil', 'convert', layout, '-format', 'UDZO', '-o', destination)
+    # makehybrid writes FinderInfo inside signed Electron helpers. Copy the
+    # staged tree into a normal HFS+ volume, keeping layout data in .DS_Store.
+    run('hdiutil', 'create', '-srcfolder', image, '-fs', 'HFS+',
+        '-volname', volume, '-format', 'UDZO', destination)
     run('hdiutil', 'verify', '-quiet', destination)
 
 

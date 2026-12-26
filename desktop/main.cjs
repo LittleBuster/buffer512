@@ -17,6 +17,13 @@ const checking=!rpc&&args.includes('--self-test');
 const testGuest=checking&&args.includes('--test-guest');
 const platform=testGuest?'linux':process.platform;
 const guest=platform==='linux';
+// Windows portable releases kept the profile, journal and saved snapshot in
+// Electron's old product directory. Reuse it in place only on existing installs.
+if(process.platform==='win32'&&!checking){
+  const previous=join(app.getPath('appData'),'Буфер 512');
+  if(fs.lstatSync(previous,{throwIfNoEntry:false})?.isDirectory()&&!fs.existsSync(app.getPath('userData')))
+    app.setPath('userData',previous);
+}
 const version=app.isPackaged?app.getVersion():fs.readFileSync(join(__dirname,'../VERSION'),'utf8').trim();
 const page=join(__dirname,'../work/ui.html');
 const pageURL=pathToFileURL(page).href;
@@ -29,7 +36,7 @@ const log=message=>{
 };
 function fatal(error){
   if(checking)log(error.stack||String(error));
-  else if(!rpc)dialog.showErrorBox('Буфер 512','Не удалось запустить приложение или открыть профиль.');
+  else if(!rpc)dialog.showErrorBox('Buffer512','Не удалось запустить приложение или открыть профиль.');
   app.exit(1);
 }
 if(checking||rpc){
@@ -49,7 +56,7 @@ if(checking){
 
 async function openWindow({root,home,board,services,store}){
   const view=new BrowserWindow({width:980,height:740,minWidth:770,minHeight:555,
-    title:'Буфер 512',show:false,backgroundColor:'#101317',autoHideMenuBar:true,
+    title:'Buffer512',show:false,backgroundColor:'#101317',autoHideMenuBar:true,
     icon:join(__dirname,'../assets/clip512.png'),
     webPreferences:{preload:join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,
       sandbox:true,webSecurity:true,devTools:false,webviewTag:false,backgroundThrottling:!checking,

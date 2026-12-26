@@ -15,27 +15,27 @@ cd "$scratch"
 export HOME="$scratch/home" LC_ALL=C.UTF-8
 mkdir -m 700 "$HOME"
 # GitHub downloads can lose the executable bit and the source can be read-only.
-install -m 700 "$root/outputs/Clip512-linux-x86_64.AppImage" "$scratch/Clip512.AppImage"
-./Clip512.AppImage --appimage-extract > /dev/null
+install -m 700 "$root/outputs/Buffer512-linux-x86_64.AppImage" "$scratch/Buffer512.AppImage"
+./Buffer512.AppImage --appimage-extract > /dev/null
 app="$scratch/squashfs-root"
 llvm="$app/resources/llvm"
 test -x "$app/AppRun"
-test -x "$app/clip512"
+test -x "$app/buffer512"
 test -s "$app/resources/app.asar"
 test -x "$llvm/clangd"
 test -x "$llvm/clang-format"
 grep -q 'LLVM 23.1.0 (clangd and clang-format)' "$llvm/llvm-licenses"
 (cd "$llvm" && sha256sum --strict --check SHA256SUMS)
-python3 "$root/scripts/check_glibc.py" "$app/clip512" "$app/chrome_crashpad_handler" \
+python3 "$root/scripts/check_glibc.py" "$app/buffer512" "$app/chrome_crashpad_handler" \
     "$app/libffmpeg.so" "$llvm/clangd" "$llvm/clang-format"
-ldd "$app/clip512" > "$scratch/links"
+ldd "$app/buffer512" > "$scratch/links"
 if grep 'not found' "$scratch/links"; then exit 1; fi
 
 if [[ ${1:-} == --runtime-only ]]; then
     # Standard Docker seccomp profiles restrict the Chromium namespace sandbox.
     # Run the real Electron binary and packaged modules without creating a renderer.
     timeout 90s env -i HOME="$HOME" LANG=C.UTF-8 PATH=/nonexistent ELECTRON_RUN_AS_NODE=1 \
-        "$app/clip512" -e '
+        "$app/buffer512" -e '
             const path = require("node:path");
             const smoke = path.join(process.resourcesPath, "app.asar/work/llvm-smoke.cjs");
             require(smoke).verify().catch(e => { console.error(e); process.exitCode = 1; });

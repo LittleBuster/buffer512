@@ -14,6 +14,8 @@ async function checkPage(platform){
   };
   if(!window.clip512||window.clip512.platform!==platform||typeof window.require!=='undefined')
     throw Error('Invalid preload bridge');
+  if(document.title!=='Buffer512'||document.querySelector('h1.brand')?.textContent.trim()!=='Buffer512')
+    throw Error('Unexpected application name');
   const guest=platform==='linux';
   const host=guest?'Ubuntu':platform==='darwin'?'macOS':'Windows';
   await wait(()=>$('host').textContent===host);
