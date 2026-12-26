@@ -65,6 +65,6 @@ function allowed(ctx,name,args){
   if(name==='rename_symbol'&&!args.paths)return ctx.mode==='both';
   return ctx.mode!=='index';
 }
-const changesTree=new Set(['git_switch','git_pull','git_rebase','git_rebase_continue','git_rebase_abort',
+const changesTree=new Set(['git_switch','git_pull','git_merge','git_merge_continue','git_merge_abort','git_rebase','git_rebase_continue','git_rebase_abort',
   'git_cherry_pick','git_cherry_pick_continue','git_cherry_pick_abort','git_stash','git_restore']);
 module.exports={extraTools,allTools,hasResult,summaryFor,allowed,indexRead,changesTree};

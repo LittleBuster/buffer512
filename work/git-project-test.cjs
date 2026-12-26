@@ -57,7 +57,7 @@ async function fixture(t){
 }
 
 test('Git tools restrict read-only mode and reject unapproved arguments, branches and paths',()=>{
-  const readers=['git_blame','git_branches','git_diff','git_diff_branches','git_log','git_reflog','git_review',
+  const readers=['git_blame','git_branch_compare','git_branch_info','git_branches','git_diff','git_diff_branches','git_log','git_reflog','git_review',
     'git_show','git_stash_list','git_status','git_tags'];
   assert.deepEqual(gitTools.filter(t=>gitReadOnly(t.name)).map(t=>t.name).sort(),readers);
   for(const tool of gitTools){
@@ -694,6 +694,9 @@ test('Git pushes, fetches and pulls with an isolated local transport, including 
   ].join('\n'),{mode:0o700});
   const cp=require('node:child_process'),spawn=cp.spawn;
   const seen=[];
+  const cleanupRef='refs/heads/cleanup';
+  const bare=(...args)=>git('--git-dir='+origin,...args);
+  let beforeDelete;
   t.mock.method(cp,'spawn',(command,args,options)=>{
     assert.equal(command,'/usr/bin/git');
     const env=options.env;
@@ -702,8 +705,15 @@ test('Git pushes, fetches and pulls with an isolated local transport, including 
       assert.match(env.GIT_SSH_COMMAND,/StrictHostKeyChecking=yes/);
       assert.equal(env.SSH_AUTH_SOCK,process.env.SSH_AUTH_SOCK||undefined);
       assert.ok(args.includes('origin'));
-      assert.ok(!args.some(a=>a.startsWith('--force')||a.startsWith('+')));
-      seen.push(args.includes('push')?'push':'fetch');
+      if(args.includes(':'+cleanupRef)){
+        assert.deepEqual(args.slice(args.indexOf('push')),['push','--no-verify','--recurse-submodules=no',
+          '--force-with-lease='+cleanupRef+':'+initial,'origin',':'+cleanupRef]);
+        seen.push('delete');
+        beforeDelete?.();
+      }else{
+        assert.ok(!args.some(a=>a.startsWith('--force')||a.startsWith('+')||a==='-f'));
+        seen.push(args.includes('push')?'push':args.includes('ls-remote')?'ls-remote':'fetch');
+      }
       delete env.SSH_AUTH_SOCK;
       delete env.GIT_SSH_COMMAND;
       env.HOME=tmp;
@@ -718,7 +728,7 @@ test('Git pushes, fetches and pulls with an isolated local transport, including 
   try{delete require.cache[key];isolated=require(key)}
   finally{require.cache[key]=cached}
   const rootId=await projectIdentity(root);
-  const call=name=>isolated.runGit(root,name,{},{rootId});
+  const call=(name,args={})=>isolated.runGit(root,name,args,{rootId});
   await call('git_push');
   assert.equal(git('rev-parse','--abbrev-ref','@{upstream}'),'origin/main');
   assert.equal(git('--git-dir='+origin,'rev-parse','HEAD'),initial);
@@ -733,8 +743,12 @@ test('Git pushes, fetches and pulls with an isolated local transport, including 
     return peerGit('rev-parse','HEAD');
   }
   const next=publish('next');
+  git('update-ref','refs/remotes/origin/obsolete',initial);
   await call('git_fetch');
   assert.equal(git('rev-parse','origin/main'),next);
+  assert.equal(git('rev-parse','origin/obsolete'),initial);
+  await call('git_fetch',{prune:true});
+  assert.equal(git('branch','--remotes','--list','origin/obsolete'),'');
   assert.equal(git('rev-parse','HEAD'),initial);
   await call('git_pull');
   assert.equal(read('main.c'),'next\n');
@@ -744,11 +758,47 @@ test('Git pushes, fetches and pulls with an isolated local transport, including 
   const third=publish('third');
   await call('git_pull');
   assert.equal(git('rev-parse','HEAD'),third);
+  assert.deepEqual(seen.splice(0),['push','fetch','fetch','fetch','fetch']);
+
+  git('branch','cleanup',initial);
+  await call('git_push',{branch:'cleanup'});
+  assert.equal(git('branch','--show-current'),'topic');
+  assert.equal(git('rev-parse','--abbrev-ref','cleanup@{upstream}'),'origin/cleanup');
+  assert.equal(bare('rev-parse',cleanupRef),initial);
+  assert.deepEqual(seen.splice(0),['push']);
+
+  const remove=(branch,expected_head)=>call('git_branch_delete',{branch:'origin/'+branch,remote:true,expected_head});
+  await assert.rejects(remove('cleanup',third),isolated.GitError);
+  await assert.rejects(remove('main',third),isolated.GitError); // current upstream
+  assert.deepEqual(seen,[]);
+  git('branch','--unset-upstream');
+  await assert.rejects(remove('main',third),isolated.GitError); // origin HEAD
+  assert.deepEqual(seen.splice(0),['ls-remote']);
+  assert.equal(bare('rev-parse','refs/heads/main'),third);
+  git('branch','--set-upstream-to=origin/main');
+
+  // The tracking ref is stale, then a second writer races the checked deletion.
+  bare('update-ref',cleanupRef,third,initial);
+  await assert.rejects(remove('cleanup',initial),isolated.GitError);
+  assert.deepEqual(seen.splice(0),['ls-remote']);
+  assert.equal(bare('rev-parse',cleanupRef),third);
+  bare('update-ref',cleanupRef,initial,third);
+  beforeDelete=()=>bare('update-ref',cleanupRef,third,initial);
+  await assert.rejects(remove('cleanup',initial),isolated.GitError);
+  beforeDelete=undefined;
+  assert.deepEqual(seen.splice(0),['ls-remote','delete']);
+  assert.equal(bare('rev-parse',cleanupRef),third);
+  bare('update-ref',cleanupRef,initial,third);
+  await remove('cleanup',initial);
+  assert.deepEqual(seen.splice(0),['ls-remote','delete']);
+  assert.equal(bare('branch','--list','cleanup'),'');
+  assert.equal(git('rev-parse',cleanupRef),initial);
+
   const local=commit('main.c','local\n','Local divergent change');
   publish('remote');
   await assert.rejects(call('git_pull'),isolated.GitError);
   assert.equal(git('rev-parse','HEAD'),local);
-  assert.deepEqual(seen,['push','fetch','fetch','fetch','fetch']);
+  assert.deepEqual(seen,['fetch']);
 });
 
 test('index window follows a session switch, external refresh and reopening the same working tree',async t=>{

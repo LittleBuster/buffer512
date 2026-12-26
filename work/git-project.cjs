@@ -17,6 +17,7 @@ const restricted='Доступны только обычные файлы исх
 const oversized='Слишком большой объём данных Git. Уточни путь или проверь репозиторий на Ubuntu.';
 const conflict='Rebase остановлен. Проверь конфликтующие файлы через git_status, подготовь исправления и вызови git_rebase_continue или git_rebase_abort.';
 const pickConflict='Перенос коммита остановлен. Проверь git_review, подготовь исправления и вызови git_cherry_pick_continue или git_cherry_pick_abort.';
+const mergeConflict='Слияние остановлено. Проверь git_review, разреши конфликты, подготовь файлы через git_stage и вызови git_merge_continue или git_merge_abort.';
 const noBranch='Нужна активная локальная ветка.';
 const remoteError='Проверь SSH-доступ к origin, известные ключи хостов и состояние ветки на Ubuntu.';
 const maxOutput=15*1024;
@@ -332,10 +333,112 @@ function ref(name){
   return (name.startsWith('origin/')?'refs/remotes/':'refs/heads/')+name;
 }
 async function resolve(git,branch){
+  check(branch!=='origin/HEAD','Укажи имя ветки origin, а не указатель HEAD.');
   const id=(await git(['rev-parse','--verify',ref(branch)+'^{commit}'],{message:'Ветка не найдена.'})).trim();
   check(oid.test(id));
   check(!(await git(['ls-tree','-z',id,'--',...recoveryDirs])),restricted);
   return id;
+}
+
+async function listBranches(git,args){
+  const refs=[];
+  if(args.scope!=='remote')refs.push('refs/heads');
+  if(args.scope!=='local')refs.push('refs/remotes/origin');
+  const data=await git(['for-each-ref','--sort=refname',
+    '--format=%(HEAD)%09%(refname)%09%(objectname:short=12)%09%(upstream:short)%09%(symref)',...refs]);
+  const rows=[];
+  for(const line of data.split('\n')){
+    if(!line)continue;
+    const [current,full,id,upstream,symbolic]=line.split('\t');
+    const branch=full.replace(/^refs\/(heads|remotes)\//,'');
+    if(symbolic||!branch.startsWith(args.prefix??''))continue;
+    rows.push(current+' '+branch+' '+id+(upstream?' → '+upstream:''));
+  }
+  const start=args.offset??0;
+  return rows.slice(start,start+(args.limit??rows.length)).join('\n')||'Подходящих веток нет.';
+}
+
+async function divergence(git,from,to){
+  const counts=await git(['rev-list','--left-right','--count',from+'...'+to,'--']);
+  const [behind,ahead]=counts.trim().split(/\s+/).map(Number);
+  check(Number.isSafeInteger(ahead)&&Number.isSafeInteger(behind));
+  return {ahead,behind};
+}
+
+async function branchInfo(git,args,result){
+  const currentRef=(await git(['symbolic-ref','-q','HEAD'],{allowMissing:true})).trim();
+  const branch=args.branch??await branchName(git);
+  const head=await resolve(git,branch);
+  const current=ref(branch)===currentRef;
+  const info={branch,head,current,upstream:null,ahead:null,behind:null};
+  check(!secret.test(branch),restricted);
+  const lines=[(current?'* ':'')+branch+' '+head];
+  if(!branch.startsWith('origin/')){
+    const upstream=(await git(['for-each-ref','--format=%(upstream)',ref(branch)])).trim();
+    if(upstream){
+      check(upstream.startsWith('refs/remotes/origin/')&&!secret.test(upstream),unsafe);
+      info.upstream=upstream.slice('refs/remotes/'.length);
+      validateGit('git_branch_info',{branch:info.upstream});
+      const tip=(await git(['rev-parse','--verify','--quiet',upstream+'^{commit}'],{allowMissing:true})).trim();
+      lines.push('Upstream '+info.upstream);
+      if(tip){
+        check(oid.test(tip));
+        Object.assign(info,await divergence(git,tip,head));
+        lines.push('Опережает на '+info.ahead+' · отстаёт на '+info.behind);
+      }else lines.push('Ветка отслеживания отсутствует. Проверь git_fetch.');
+    }
+  }
+  return {...result(lines.join('\n')),...info};
+}
+
+async function compareBranches(git,args,pager,result){
+  const from=await resolve(git,args.from),to=await resolve(git,args.to);
+  const mergeBase=(await git(['merge-base',from,to],{allowMissing:true})).trim()||null;
+  check(!mergeBase||oid.test(mergeBase));
+  const {ahead,behind}=await divergence(git,from,to);
+  const log=await git(['log','--left-right','--no-color','--abbrev=12','--format=%m %h %s',
+    ...pager,from+'...'+to,'--'],{max:65536,partial:true});
+  const text=['Общий предок '+(mergeBase??'не найден'),
+    '< '+args.from+' · '+behind,'> '+args.to+' · '+ahead,log].join('\n');
+  return {...result(text),mergeBase,ahead,behind};
+}
+
+// Use a fully qualified remote ref only when explicitly requesting tracking.
+// In all other cases create at the exact commit we inspected, including HEAD.
+async function createBranch(git,args,switchTo){
+  const id=args.from?await resolve(git,args.from):await commitId(git,args.commit);
+  if(!args.from)check(!(await git(['ls-tree','-z',id,'--',...recoveryDirs])),restricted);
+  const track=args.track?'--track':'--no-track';
+  const start=args.track?ref(args.from):id;
+  const cmd=switchTo?['switch','--no-guess','--no-overwrite-ignore',track,'-c']:['branch',track,'--'];
+  await git([...cmd,args.branch,start],{message:'Не удалось создать ветку. Проверь имя, исходную ветку и настройки отслеживания.'});
+  return (switchTo?'Создана и выбрана ветка ':'Создана ветка ')+args.branch+' · '+id.slice(0,12)+'.';
+}
+
+async function deleteBranch(git,conf,args){
+  const branch=args.branch,current=await branchName(git);
+  check(branch!==current,'Нельзя удалить текущую ветку.');
+  const id=await resolve(git,branch),head=await commitId(git);
+  await git(['merge-base','--is-ancestor',id,head],{message:'Ветка содержит коммиты, которые не вошли в HEAD.'});
+  if(!args.remote){
+    await git(['branch','-d','--',branch],{message:'Проверь, что ветка слита и не открыта в другой рабочей копии.'});
+    return 'Удалена локальная ветка '+branch+'.';
+  }
+  validateOrigin(conf);
+  const name=branch.slice('origin/'.length),target='refs/heads/'+name;
+  const key='branch.'+current+'.';
+  check(name!==current&&name!=='HEAD'&&!(conf.get(key+'remote')==='origin'&&conf.get(key+'merge')===target),
+    'Нельзя удалить текущую ветку или её upstream на сервере.');
+  check(id===args.expected_head.toLowerCase(),'Вершина изменилась. Обнови список веток и сверь хеш.');
+  const net={network:true,message:remoteError};
+  const refs=await git(['ls-remote','--symref','origin','HEAD',target],net);
+  const primary=/^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(refs)?.[1];
+  check(primary&&target!==primary,'Не удалось исключить удаление основной ветки origin.');
+  check(refs.split('\n').includes(id+'\t'+target),'Ветка на сервере изменилась. Выполни git_fetch и проверь её заново.');
+  // The lease pins the deletion to the reviewed tip, even if another user
+  // pushes between ls-remote and receive-pack. Never force-update a branch.
+  await git(['push','--no-verify','--recurse-submodules=no','--force-with-lease='+target+':'+id,'origin',':'+target],net);
+  return 'Удалена ветка '+branch+' на сервере. Локальная ветка сохранена.';
 }
 
 // No free-form revision expressions cross the MCP boundary. Resolve a short
@@ -537,15 +640,16 @@ function validateOrigin(conf){
     !conf.has('remote.origin.pushurl')&&!conf.has('remote.origin.push'),
     'Разрешён только один SSH-адрес origin без дополнительных правил отправки.');
 }
-async function remote(git,conf,name){
+async function remote(git,conf,name,args){
   validateOrigin(conf);
   const net={network:true,message:remoteError};
-  const fetch=['fetch','--no-recurse-submodules','--no-tags','origin'];
+  const fetch=['fetch','--no-recurse-submodules','--no-tags',args.prune?'--prune':'--no-prune','origin'];
   if(name==='git_fetch'){
     await git([...fetch,'refs/heads/*:refs/remotes/origin/*'],net);
     return 'Обновлены ветки origin.';
   }
-  const branch=await branchName(git);
+  const branch=args.branch??await branchName(git);
+  if(args.branch)await resolve(git,args.branch);
   const key='branch.'+branch+'.';
   const tracked=conf.get(key+'merge')||'refs/heads/'+branch;
   check((conf.get(key+'remote')||'origin')==='origin'&&tracked.startsWith('refs/heads/'),unsafe);
@@ -563,6 +667,53 @@ async function remote(git,conf,name){
   await git(['merge','--ff-only','--no-overwrite-ignore','--no-edit',id],
     {message:'Не удалось обновить ветку через fast-forward. Проверь расхождение истории.'});
   return 'Ветка обновлена из origin/'+target+'.';
+}
+
+async function mergeBranch(git,dir,conf,signal,args){
+  await clean(git);
+  const current=await branchName(git);
+  check(current!==args.branch,'Укажи другую ветку для слияния.');
+  const message=args.message??"Merge branch '"+args.branch+"' into "+current;
+  safeText(message);
+  const head=await resolve(git,current),source=await resolve(git,args.branch);
+  const mode=args.mode??'auto';
+  const base=(await git(['merge-base',head,source],{message:'У веток нет общего предка.'})).trim();
+  check(oid.test(base));
+  if(base===source)return 'Все коммиты уже входят в текущую ветку.';
+  const fastForward=base===head&&mode!=='no-ff';
+  check(fastForward||mode!=='ff-only','Ветки разошлись. Слияние fast-forward невозможно.');
+  const opts=fastForward?[]:await identity(conf,signal);
+  check(await branchName(git)===current&&await commitId(git)===head,'Текущая ветка изменилась. Повтори проверку.');
+  try{
+    await git([...opts,'merge',fastForward?'--ff-only':'--no-ff','--no-edit','--no-gpg-sign',
+      '--no-overwrite-ignore',...(fastForward?[]:['-m',message]),source]);
+  }catch(e){
+    if(await repoState(dir)==='merge')throw new GitError(mergeConflict);
+    throw e;
+  }
+  return 'Слияние '+args.branch+' в '+current+' завершено. Новый HEAD '+(await commitId(git)).slice(0,12)+'.';
+}
+async function finishMerge(git,dir,conf,signal,abort,message){
+  // Only a single, ordinary merge may be completed or rolled back here.
+  await branchName(git);
+  const entries=await fs.readdir(dir);
+  check(!entries.some(s=>['MERGE_AUTOSTASH','CHERRY_PICK_HEAD','REVERT_HEAD','sequencer','BISECT_LOG'].includes(s)),unsafe);
+  const file=join(dir,'MERGE_HEAD'),st=await fs.lstat(file);
+  check(st.isFile()&&st.size<=65,unsafe);
+  const id=(await fs.readFile(file,'utf8')).trim();
+  check(oid.test(id)&&await commitId(git,id)===id,unsafe);
+  if(abort){
+    await git(['merge','--abort']);
+    return 'Слияние отменено.';
+  }
+  if(message)safeText(message);
+  check(!(await git(['ls-files','--unmerged','-z'])),mergeConflict);
+  await stagedFiles(git,await changes(git,true));
+  const diagnostics=await git([...diffArgs(true),'--check','--'],{checkDiff:true});
+  check(!/:\d+: leftover conflict marker$/m.test(diagnostics),mergeConflict);
+  await git([...await identity(conf,signal),'commit','-q','--no-gpg-sign','--no-verify',
+    ...(message?['-F','-']:['--no-edit'])],{input:message,message:mergeConflict});
+  return 'Слияние завершено. Новый HEAD '+(await commitId(git)).slice(0,12)+'.';
 }
 
 async function verifyRebase(dir,abort){
@@ -624,6 +775,10 @@ async function action(root,rootId,name,args,folder,git,conf,signal){
     case 'git_tags':return result(await listTags(git,args));
     case 'git_stash_list':return result(await git(['stash','list',...pager,'--abbrev=12','--format=%gd %h %gs','--no-color'],
       {max:65536,partial:true})||'Нет записей stash на этой странице.');
+    case 'git_merge_continue':
+    case 'git_merge_abort':
+      check(state==='merge','Нет активного слияния.');
+      return result(await finishMerge(git,dir,conf,signal,name==='git_merge_abort',args.message));
     case 'git_cherry_pick_continue':
     case 'git_cherry_pick_abort':
       check(state==='cherry-pick','Нет активного переноса одного коммита.');
@@ -635,8 +790,9 @@ async function action(root,rootId,name,args,folder,git,conf,signal){
       return result(await git([...cmd,...pager,'--abbrev=12','--no-color',...branch,'--',...(args.path?[args.path]:[])],
         {max:65536,partial:true,message:'Нет истории для указанной ветки или файла.'}));
     }
-    case 'git_branches':
-      return result(await git(['branch','--all','--no-color','--format=%(HEAD) %(refname:short) %(upstream:short)']));
+    case 'git_branches':return result(await listBranches(git,args));
+    case 'git_branch_info':return branchInfo(git,args,result);
+    case 'git_branch_compare':return compareBranches(git,args,pager,result);
     case 'git_stage':
     case 'git_unstage':{
       const stage=name==='git_stage';
@@ -677,13 +833,24 @@ async function action(root,rootId,name,args,folder,git,conf,signal){
         ...(amend?['--amend']:[]),...(args.message?['-F','-']:['--no-edit'])],{input:args.message});
       return result((amend?'Обновлён коммит ':'Создан коммит ')+(await git(['rev-parse','--short','HEAD'])).trim());
     }
+    case 'git_merge':return result(await mergeBranch(git,dir,conf,signal,args));
+    case 'git_branch_create':return result(await createBranch(git,args,false));
+    case 'git_branch_delete':return result(await deleteBranch(git,conf,args));
+    case 'git_branch_rename':
+      await resolve(git,args.branch);
+      await git(['branch','-m','--',args.branch,args.new_branch],{message:'Не удалось переименовать ветку. Проверь, свободно ли новое имя.'});
+      return result('Ветка '+args.branch+' переименована в '+args.new_branch+'.');
+    case 'git_branch_upstream':
+      await resolve(git,args.branch);
+      if(args.upstream)await resolve(git,args.upstream);
+      await git(['branch',args.upstream?'--set-upstream-to='+ref(args.upstream):'--unset-upstream','--',args.branch],
+        {message:'Проверь локальную ветку и настройку отслеживания origin.'});
+      return result(args.upstream?args.branch+' отслеживает '+args.upstream+'.':'Отслеживание для '+args.branch+' снято.');
     case 'git_switch':
       await clean(git);
-      if(!args.create){
-        check(!args.branch.startsWith('origin/'),'Для переключения укажи локальную ветку.');
-        await resolve(git,args.branch);
-      }
-      await git(['switch','--no-guess','--no-overwrite-ignore',...(args.create?['-c']:[]),args.branch]);
+      if(args.create)return result(await createBranch(git,args,true));
+      await resolve(git,args.branch);
+      await git(['switch','--no-guess','--no-overwrite-ignore',args.branch]);
       return result('Текущая ветка '+args.branch+'.');
     case 'git_rebase':{
       await clean(git);
@@ -700,7 +867,7 @@ async function action(root,rootId,name,args,folder,git,conf,signal){
     case 'git_fetch':
     case 'git_pull':
     case 'git_push':
-      return result(await remote(git,conf,name));
+      return result(await remote(git,conf,name,args));
     default:throw new GitError(failed);
   }
 }

@@ -139,7 +139,7 @@ async function ui(){
   // profile. Do not copy data, open a release URL or query any real project.
   const sample='Тест 512\n'.repeat(400);
   const packet=encode(sample),parts=packet.start.split(' ');
-  if(decode(packet.chunks,+parts[4],parts[5])!==sample||new Set(actions.map(t=>t.name)).size!==84)throw Error('Core self-test failed');
+  if(decode(packet.chunks,+parts[4],parts[5])!==sample||new Set(actions.map(t=>t.name)).size!==93)throw Error('Core self-test failed');
   const ok=await web.executeJavaScript('('+async function(){
     const tab=document.getElementById('mcpTab');
     if(!window.clip512)throw Error('Missing preload bridge');

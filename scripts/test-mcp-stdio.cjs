@@ -120,7 +120,7 @@ async function main(){
       'get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
       'copy_file','append_file','edit_lines',...require('../work/git-tools.cjs').gitTools.map(t=>t.name),
       ...require('../work/dev-tools.cjs').extraTools.map(t=>t.name)]);
-    assert.equal(new Set(tools.map(t=>t.name)).size,84);
+    assert.equal(new Set(tools.map(t=>t.name)).size,93);
     assert.equal(fs.readFileSync(board,'utf8'),'');
     assert.equal((await guest('mcpListen',project)).phase,'waiting');
     const pending=mac('tools/call',{name:'read_file',arguments:{path,start_line:2,end_line:99},
@@ -273,6 +273,17 @@ async function main(){
     await invoke('git_stage',{paths:[path]});
     assert.match(localGit('diff','--cached').toString(),/return 42;/);
     assert.equal(JSON.parse(await invoke('git_review')).ok,true);
+    const branch='fixture/topic';
+    const main=await json('git_branch_info');
+    assert.equal(main.branch,'main');
+    assert.equal(main.head,localGit('rev-parse','HEAD').toString().trim());
+    await invoke('git_branch_create',{branch,from:'main'});
+    const compared=await json('git_branch_compare',{from:'main',to:branch});
+    assert.equal(compared.mergeBase,main.head);
+    assert.equal(compared.ahead+compared.behind,0);
+    await invoke('git_branch_delete',{branch});
+    assert.equal(localGit('branch','--list',branch).length,0);
+    assert.match(localGit('diff','--cached').toString(),/return 42;/);
     assert.match(await invoke('end_edit_session'),/завершена/);
     await waitFor('done');
     const sent=fs.readFileSync(board+'.sent','utf8').trimEnd().split('\n');
@@ -282,7 +293,7 @@ async function main(){
     stopping=true;
     for(const {child} of children)child.stdin.end();
     for(const {closed} of children)assert.equal(await closed,0);
-    console.log('MCP stdio → GTK → approval → snapshot → index → cache/delta → batch → memory → config → checkpoint → multi-edit → rollback → Git review OK,',
+    console.log('MCP stdio → GTK → approval → snapshot → index → cache/delta → batch → memory → config → checkpoint → multi-edit → rollback → Git review → branches OK,',
       Buffer.byteLength(expected),'bytes in',packets.size,'distinct data packets ≤512 bytes');
   }
   try{

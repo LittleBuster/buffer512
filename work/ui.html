@@ -352,7 +352,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <label><input id="mcpAutoIndex" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение кода, анализ C/C++ и память проекта</label>
 <label><input id="mcpAutoEdit" type="checkbox" checked aria-describedby="mcpModeInfo">Правки, удаление, откат файлов и запись заметок</label>
 <label><input id="mcpAutoGit" type="checkbox" checked aria-describedby="mcpModeInfo">Просмотр статуса, истории и различий Git</label>
-<label><input id="mcpAutoGitWrite" type="checkbox" checked aria-describedby="mcpModeInfo">Изменения в Git, включая commit, amend, rebase и push</label>
+<label><input id="mcpAutoGitWrite" type="checkbox" checked aria-describedby="mcpModeInfo">Изменения в Git, включая слияние, push и удаление веток</label>
 <p id="mcpModeInfo" class="footnote">Все отметки разрешают любые команды Buffer512 без запросов Codex. Для пакетных запросов нужны обе отметки чтения кода и просмотра Git. На Ubuntu сверь код и разреши доступ к папке.</p>
 <pre id="mcpConfig"></pre>
 <button id="mcpCopy" class="primary">Копировать настройки</button>
@@ -714,9 +714,10 @@ const mcpPermissions={
   'get_diagnostics','project_context','memory_search','memory_get'],
  mcpAutoEdit:['create_file','edit_file','rename_file','delete_file','create_directory','remove_directory','copy_file','append_file','edit_lines',
   'apply_patch','multi_edit','rename_symbol','format_code','restore_file','checkpoint','rollback','memory_save','memory_delete'],
- mcpAutoGit:['git_status','git_diff','git_log','git_branches','git_reflog','git_review',
+ mcpAutoGit:['git_status','git_diff','git_log','git_branches','git_branch_info','git_branch_compare','git_reflog','git_review',
   'git_blame','git_show','git_diff_branches','git_stash_list','git_tags'],
  mcpAutoGitWrite:['git_fetch','git_pull','git_push','git_stage','git_unstage','git_commit','git_switch',
+  'git_branch_create','git_branch_rename','git_branch_upstream','git_branch_delete','git_merge','git_merge_continue','git_merge_abort',
   'git_amend','git_rebase','git_rebase_continue','git_rebase_abort','git_cherry_pick','git_cherry_pick_continue',
   'git_cherry_pick_abort','git_stash','git_restore','git_tag_create']
 };

@@ -656,7 +656,7 @@ static char *permission_notice(void) {
     if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(mcp.git))) return g_strdup(mode->notice);
     const char *git = g_str_equal(mode->id, "index")
         ? "Git · только статус, ветки, история и diff."
-        : "Git · статус, ветки, история, diff, коммиты и обмен с origin по SSH, включая push.";
+        : "Git · история, diff, коммиты, слияние, push и удаление веток на Ubuntu и origin.";
     return g_strconcat(mode->notice, "\n", git, NULL);
 }
 
@@ -865,7 +865,7 @@ static void show_mcp(Json *state) {
             }
         }
         const char *git = !json_object_get_boolean(get(state, "git")) ? "" :
-            g_str_equal(mode, "index") ? " + Git (чтение)" : " + Git (включая push)";
+            g_str_equal(mode, "index") ? " + Git (чтение)" : " + Git (push и удаление веток)";
         live_notice = g_strdup_printf("%s%s · без ограничения по времени. "
             "Сессия завершится, если сменить вкладку или закрыть приложение.", title, git);
         notice = live_notice;
@@ -1095,7 +1095,7 @@ static void open_mcp(void) {
     mcp.git = add(mcp.actions, gtk_check_button_new_with_label("Git"), FALSE);
     gtk_widget_set_name(mcp.git, "mcpGit");
     gtk_widget_set_tooltip_text(mcp.git, "«Только индекс» разрешает просмотр статуса, веток, истории и diff. "
-        "При доступе к правкам также разрешены коммиты и обмен с origin по SSH, включая push.");
+        "При доступе к правкам также разрешены коммиты, слияние, push и удаление веток на Ubuntu и origin по SSH.");
     g_signal_connect(mcp.mode, "changed", G_CALLBACK(mode_changed), NULL);
     g_signal_connect(mcp.git, "toggled", G_CALLBACK(mode_changed), NULL);
     mcp.enable_edits = button(mcp.actions, "mcpEnableEdits", "Разрешить", NULL);

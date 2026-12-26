@@ -1,11 +1,27 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {join}=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {changeTools,sessionChanges,validateChange}=require('./mcp-tools.cjs');
 const {isChange,sendChange,createChangeGuest}=require('./mcp-change.cjs');
 const {exchange}=require('./mcp-link.cjs');
 const {createActivity}=require('./mcp-activity.cjs');
+
+test('README covers every MCP tool and the reference matches each required argument',()=>{
+  const {allTools}=require('./dev-tools.cjs');
+  const readme=readFileSync(join(__dirname,'..','README.md'),'utf8');
+  const reference=readFileSync(join(__dirname,'..','docs','mcp.md'),'utf8');
+  const rows=[...reference.matchAll(/^\| `([a-z0-9_]+)` \| (.*?) \| /gm)];
+  assert.deepEqual(rows.map(m=>m[1]).sort(),allTools.map(t=>t.name).sort());
+  for(const [,name,required] of rows){
+    assert.ok(readme.includes('`'+name+'`'),'README is missing '+name);
+    const schema=allTools.find(t=>t.name===name).inputSchema;
+    assert.deepEqual([...required.matchAll(/`([a-z0-9_]+)`/g)].map(m=>m[1]).sort(),
+      [...schema.required??[]].sort(),name);
+  }
+});
 
 const path='src/main.c';
 const lines={path,start_line:1,end_line:2,new_text:'int marker;\n',expected_sha256:'ab'.repeat(32)};

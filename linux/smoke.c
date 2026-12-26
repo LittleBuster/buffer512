@@ -227,7 +227,7 @@ static void check_edit_session(void) {
     g_assert_cmpstr(gtk_combo_box_get_active_id(mode), ==, "both");
     g_assert_true(gtk_toggle_button_get_active(git));
     g_assert_cmpstr(permission_action(), ==, "mcpEnableBothGit");
-    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "включая push"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "push и удаление веток на Ubuntu и origin"));
     g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "фрагменты кода"));
     g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "без ограничения по времени"));
     g_assert_false(gtk_widget_get_can_default(mcp.enable_edits));
@@ -249,7 +249,7 @@ static void check_edit_session(void) {
     g_assert_cmpstr(permission_action(), ==, "mcpEnableEdits");
     gtk_toggle_button_set_active(git, TRUE);
     g_assert_cmpstr(permission_action(), ==, "mcpEnableEditsGit");
-    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "origin по SSH, включая push"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "слияние, push и удаление веток на Ubuntu и origin"));
     g_assert_true(gtk_combo_box_set_active_id(mode, "index"));
     g_assert_cmpstr(permission_action(), ==, "mcpEnableIndexGit");
     g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "только статус, ветки, история и diff"));
@@ -273,7 +273,7 @@ static void check_edit_session(void) {
     g_assert_cmpstr(gtk_combo_box_get_active_id(mode), ==, "both");
     g_assert_true(gtk_toggle_button_get_active(git));
     g_assert_cmpstr(permission_action(), ==, "mcpEnableBothGit");
-    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "включая push"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "push и удаление веток на Ubuntu и origin"));
     json_object_put(confirm);
     g_assert_cmpuint(mcp.seq, ==, 0);
 
@@ -292,7 +292,7 @@ static void check_edit_session(void) {
     g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Git (чтение)"));
     json_object_object_add(active, "mode", json_object_new_string("both"));
     show_mcp(active);
-    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Git (включая push)"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(mcp.notice)), "Git (push и удаление веток)"));
     json_object_put(active);
     g_assert_true(mcp.polling);
     g_assert_true(gtk_style_context_has_class(gtk_widget_get_style_context(mcp.heading), "live"));

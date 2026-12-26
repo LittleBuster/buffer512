@@ -300,14 +300,14 @@ for(const [action,mode,git] of [
   ['mcpEnableBoth','both',false],['mcpEnableBothGit','both',true],
   ['mcpEnableEdits','edits',false],['mcpEnableEditsGit','edits',true]
 ])test('signed session limits index, Git and writes to the approved mode '+action,async t=>{
-  let opened=0,read=0,closed=0;
+  let opened=0,read=0,closed=0,refreshes=0;
   const ran=[];
   const f=fixture(t,{
     createIndex(){
       opened++;
       return {
         async query(){read++;return {items:['test.c']}},
-        invalidate(){},
+        invalidate(paths){if(!paths)refreshes++},
         async close(){closed++}
       };
     },
@@ -322,7 +322,10 @@ for(const [action,mode,git] of [
   assert.equal(state.git,git);
   assert.equal(opened,Number(index));
   for(const [name,args,allowed] of [
-    ['git_status',{},git],['git_review',{},git],['git_push',{},git&&writing],
+    ['git_status',{},git],['git_review',{},git],['git_branch_info',{},git],
+    ['git_push',{},git&&writing],['git_branch_delete',{branch:'old'},git&&writing],
+    ['git_merge',{branch:'topic'},git&&writing],['git_merge_continue',{},git&&writing],
+    ['git_merge_abort',{},git&&writing],
     ['project_tree',{},index],['create_file',example,writing],
     ['copy_file',{path:example.path,new_path:'other.c'},writing]
   ]){
@@ -334,7 +337,9 @@ for(const [action,mode,git] of [
     assert.equal((await f.send()).phase,'editing');
   }
   assert.equal(read,Number(index));
-  assert.deepEqual(ran,git?['git_status','git_review',...(writing?['git_push']:[])]:[]);
+  assert.deepEqual(ran,git?['git_status','git_review','git_branch_info',
+    ...(writing?['git_push','git_branch_delete','git_merge','git_merge_continue','git_merge_abort']:[])]:[]);
+  assert.equal(refreshes,git&&index&&writing?3:0);
   assert.equal(fs.existsSync(f.path),writing);
   await f.call('end_edit_session');
   await f.wait('done');
