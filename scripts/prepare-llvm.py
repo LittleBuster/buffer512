@@ -31,7 +31,7 @@ def fetch(path, url, expected):
     subprocess.run([
         "curl", "--disable", "--fail", "--silent", "--show-error", "--location",
         "--proto", "=https", "--proto-redir", "=https", "--retry", "3",
-        "--retry-all-errors", "--connect-timeout", "20", "--max-time", "240",
+        "--retry-connrefused", "--connect-timeout", "20", "--max-time", "240",
         "--retry-max-time", "360", "--output", str(path), url,
     ], check=True)
     digest = hashlib.sha256()

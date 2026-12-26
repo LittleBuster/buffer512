@@ -13,7 +13,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 # Keep the executable self-contained. In particular do not accidentally ship
 # distribution Node packages that dynamically load libnode or external ICU.
-ldd "$(node -p 'process.execPath')" > "$tmp/runtime.libs"
+runtime=$(node -p 'process.execPath')
+ldd "$runtime" > "$tmp/runtime.libs"
 if grep -Eq 'libnode|libicu|not found' "$tmp/runtime.libs"; then
     echo "Use a self-contained Node.js runtime from actions/setup-node." >&2
     exit 1
@@ -67,6 +68,9 @@ gcc -std=gnu11 -O2 -Wall -Wextra -Wformat=2 -Werror=format-security -D_FORTIFY_S
     "-DCLIP_VERSION=\"$version\"" "${cflags[@]}" linux/{main,ui,bundle,auth}.c "$tmp/resources.o" \
     "$json_lib" "${libs[@]}" -ldl -lm -o "$tmp/Clip512"
 strip --strip-unneeded "$tmp/Clip512"
+# The launcher cannot report ABI errors if the dynamic loader rejects it first.
+if [[ ${1:-} == --test ]]; then python3 -B scripts/test_glibc.py; fi
+python3 scripts/check_glibc.py "$tmp/Clip512" "$runtime" "$tmp/clangd" "$tmp/clang-format"
 node scripts/pack-llvm.cjs "$tmp/Clip512" "$tmp"
 mv "$tmp/Clip512" "$out"
 printf 'Built %s\n' "$out"
