@@ -12,7 +12,7 @@ const {createSessionClient,createSessionGuest}=require('./mcp-session.cjs');
 const {createEditGuest}=require('./mcp-edits.cjs');
 const {makeNativeClipboard}=require('./native.cjs');
 const {prepareChange,projectIdentity}=require('./project-change.cjs');
-const {decode}=require('./protocol.cjs');
+const {decode,transferTimeout}=require('./protocol.cjs');
 
 const timing={poll:2,tick:4,retry:60,handshake:650,watchdog:1200,wait:2000,
   finish:160,invite:250,invitePoll:8,total:3200,review:3500};
@@ -401,6 +401,109 @@ for(const [operation,after] of [
   const end=await change(f,'end_edit_session',{},'ended');
   assert.equal(end.n,2);
   await f.wait('done');
+});
+
+async function recovering(f){
+  const until=Date.now()+1500;
+  while(Date.now()<until){
+    const state=await f.send();
+    assert.equal(state.phase,'editing',state.message);
+    if(state.reconnecting)return state;
+    await pause(5);
+  }
+  assert.fail('guest did not restart its listener');
+}
+
+test('Ubuntu restarts the listener with the same grant, Git mode and running index',async t=>{
+  let broken=false,opened=0,closed=0;
+  const f=fixture(t,{
+    timing:{reconnect:15},
+    wrapGuest:board=>({...board,async read(){
+      if(broken)throw transferTimeout('GTK stalled');
+      return board.read();
+    }}),
+    createIndex:()=>{opened++;return {
+      async query(){return {processed:117}},
+      async close(){closed++}
+    }},
+    runGit:async()=>({branch:'test'})
+  });
+  await f.pair();
+  await f.send('mcpEnableIndexGit');
+  broken=true;
+  const state=await recovering(f);
+  assert.equal(state.mode,'index');
+  assert.equal(state.git,true);
+  await pause(50);
+  broken=false;
+  assert.deepEqual(JSON.parse(await f.call('project_summary')),{processed:117});
+  assert.equal(JSON.parse(await f.call('git_status')).branch,'test');
+  await assert.rejects(f.call('create_file',example),/не разрешает/);
+  assert.equal(opened,1);
+  assert.equal(closed,0);
+  assert.equal(f.writes.guest.filter(x=>x.startsWith('B512 EDIT ')).length,1);
+  assert.deepEqual((await f.send()).log.filter(x=>x.action==='Восстановление сессии MCP').map(x=>x.status),['done']);
+  await f.call('end_edit_session');
+  await f.wait('done');
+  assert.equal(closed,1);
+});
+
+for(const lost of ['request','reply'])test('lost '+lost+' resynchronizes the next signed command without replay',async t=>{
+  let failed=false;
+  const f=fixture(t,{
+    timing:{handshake:220,wait:480,reconnect:10,retry:35},
+    wrapGuest:board=>({
+      ...board,
+      async read(){
+        const line=await board.read();
+        return failed&&lost==='request'&&line.startsWith('W512 S ')?'':line;
+      },
+      async write(line){
+        if(failed&&lost==='reply'&&line.startsWith('R512 S '))throw transferTimeout('lost receipt');
+        return board.write(line);
+      }
+    })
+  });
+  await f.enable();
+  failed=true;
+  await assert.rejects(f.call('create_file',example),/без повтора команды/);
+  failed=false;
+  const applied=lost==='reply';
+  assert.equal(fs.existsSync(f.path),applied);
+  const first=f.writes.a.length;
+  await f.call('create_directory',{path:'second'});
+  const frames=f.writes.a.slice(first);
+  const end=frames.findIndex(x=>x.startsWith('W512 F '));
+  assert.ok(end>0);
+  const sync=payload(frames.slice(0,end),'W512');
+  assert.equal(sync.name,'_resume_session');
+  assert.equal(sync.n,1);
+  assert.equal(payload(frames.slice(end+1),'W512').n,2);
+  assert.ok(fs.statSync(join(f.root,'second')).isDirectory());
+  assert.deepEqual(f.prepared,applied?['create_file','create_directory']:['create_directory']);
+  assert.equal(fs.existsSync(f.path),applied);
+  await f.call('end_edit_session');
+  await f.wait('done');
+});
+
+test('explicit close during recovery cancels pending restart and revokes permission',async t=>{
+  let broken=false;
+  const f=fixture(t,{timing:{reconnect:100},wrapGuest:board=>({...board,async read(){
+    if(broken)throw transferTimeout('delayed clipboard');
+    return board.read();
+  }})});
+  await f.enable();
+  broken=true;
+  await recovering(f);
+  assert.equal((await f.send('mcpCancel')).phase,'idle');
+  broken=false;
+  await pause(140);
+  const state=await f.send();
+  assert.equal(state.phase,'idle');
+  assert.equal(f.guest.busy(),false);
+  assert.ok(state.log.some(x=>x.action==='Восстановление сессии MCP'&&x.status==='cancelled'));
+  await assert.rejects(f.call('create_file',example));
+  assert.equal(fs.existsSync(f.path),false);
 });
 
 test('a guest can grant a fresh session after cancelling an unused one',async t=>{

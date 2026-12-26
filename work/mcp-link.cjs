@@ -1,7 +1,7 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
-const {createApp}=require('./protocol.cjs');
+const {createApp,transferTimeout}=require('./protocol.cjs');
 const {validate}=require('./mcp-tools.cjs');
 const {answerIndex}=require('./index-monitor.cjs');
 const {describe}=require('./mcp-activity.cjs');
@@ -9,6 +9,8 @@ const {describe}=require('./mcp-activity.cjs');
 const ready=/^B512 READY ([-_A-Za-z0-9]{16})$/;
 const maxText=32768;
 const maxRequest=4096;
+// Both peers must allow the clipboard time to recover before abandoning a frame.
+const mcpTimeout=20_000;
 const invalid=()=>Error('Некорректное сообщение MCP. Начни новый запрос.');
 const active=['waiting','request','loading','preview','sending'];
 function decode(text,fields,max,optional=[]){
@@ -30,7 +32,7 @@ function channel(board,tag,id,signal,ctx){
   return {
     backend:board.backend,
     async read(){
-      const line=(await board.read(512,signal,onDelay)).trim();
+      const line=(await board.read(512,signal,onDelay,mcpTimeout)).trim();
       signal.throwIfAborted();
       if(line==='B512 STOP '+id)throw Error('Запрос отменён на другом компьютере.');
       if(waiting&&line.startsWith('B512 INDEX? ')){
@@ -53,7 +55,7 @@ function channel(board,tag,id,signal,ctx){
       if(tag==='W512'&&frame.startsWith('C512 A '))ctx.lastAck=line;
       if(frame.startsWith('C512 F '))ctx.idleFrame=line;
       if(frame.startsWith('C512 A '))ctx.idleFrame=prefix+'F '+frame.split(' ')[2];
-      await board.write(line,signal,onDelay);
+      await board.write(line,signal,onDelay,mcpTimeout);
       ctx.meter?.write(line);
     }
   };
@@ -63,7 +65,8 @@ async function exchange(ctx,tag,sendText){
   const {board,platform,signal,id,store,timing={},progress}=ctx;
   const sending=sendText!==undefined;
   const transfer=createApp(channel(board,tag,id,signal,ctx),{
-    wait:({Q512:120000,H512:120000,J512:15000,K512:60000,W512:120000})[tag]??150000,handshake:15000,...timing,platform,
+    wait:({Q512:120000,H512:120000,J512:mcpTimeout,K512:60000,W512:120000})[tag]??150000,
+    handshake:mcpTimeout,watchdog:mcpTimeout,...timing,platform,
     store:store && {load(){
       const profile=structuredClone(store.load());
       if(profile)for(const d of [profile.up,profile.down])d.packet=Math.min(512,d.packet);
@@ -81,6 +84,7 @@ async function exchange(ctx,tag,sendText){
       s=await transfer({action:'state'});
     }
     signal.throwIfAborted();
+    if(s.timedOut)throw transferTimeout(s.message);
     if(s.error||s.phase!=='done')throw Error(s.error||s.message);
     if(!sending)return (await transfer({action:'result'})).text;
   }finally{
@@ -227,4 +231,4 @@ function createGuest(board,{store,query,timing={},activity}){
   }
   return {handle,busy:()=>active.includes(state.phase)};
 }
-module.exports={createGuest,createClient,exchange,stop,decode};
+module.exports={createGuest,createClient,exchange,stop,decode,mcpTimeout};

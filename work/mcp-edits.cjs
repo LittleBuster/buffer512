@@ -6,7 +6,7 @@ const {setTimeout:pause}=require('node:timers/promises');
 const {hasResult,summaryFor,allowed}=require('./dev-tools.cjs');
 const {cacheKey,makeCache,createMeter,encodeResult,decodeResult}=require('./session-transfer.cjs');
 const {createOperations,operationError}=require('./session-operations.cjs');
-const {decode,exchange,stop}=require('./mcp-link.cjs');
+const {decode,exchange,stop,mcpTimeout}=require('./mcp-link.cjs');
 const nonce=()=>randomBytes(12).toString('base64url');
 const valid=s=>typeof s==='string'&&/^[-_A-Za-z0-9]{16}$/.test(s);
 const code=(id,key)=>String(createHash('sha256').update('B512 edits 1 '+id+' '+key)
@@ -16,6 +16,20 @@ const invalid=()=>Error('Подпись или номер правки не со
 const modes=new Map([['mcpEnableEdits','edits'],['mcpEnableIndex','index'],['mcpEnableBoth','both']]);
 const startHint='На Ubuntu выбери папку и нажми «Сессия MCP», затем вызови start_edit_session.';
 const uncertain='Статус правки не получен. Проверь файл на Ubuntu перед повтором.';
+// A signed, internal no-op seals an interrupted sequence slot. Never replay
+// the original command: Ubuntu may have applied it even if the ACK was lost.
+const syncName='_resume_session';
+function signed(session,q){
+  q.sig=sign(null,message(session.id,q),session.privateKey).toString('base64url');
+  return JSON.stringify(q);
+}
+async function syncPending(s,ctx){
+  const q={v:1,n:s.n,nonce:nonce(),name:syncName,args:{nonce:s.pending}};
+  await exchange(ctx,'W512',signed(s,q));
+  const reply=decode(await exchange(ctx,'R512'),['nonce','status'],512);
+  if(reply.nonce!==q.nonce||reply.status!=='ready')throw invalid();
+  delete s.pending;
+}
 
 function createEditClient(board,{store,indexMonitor,timing={}}){
   let grant;
@@ -59,23 +73,34 @@ function createEditClient(board,{store,indexMonitor,timing={}}){
     const before=name==='transfer_stats'?s.meter.snapshot():null;
     const q={v:1,n:s.n+1,nonce:nonce(),name,args};
     if(previous)q.base=previous.digest;
-    q.sig=sign(null,message(s.id,q),s.privateKey).toString('base64url');
-    const data=JSON.stringify(q);
+    const data=signed(s,q);
     if(Buffer.byteLength(data)>65536)throw Error('Размер запроса с параметрами больше 64 КиБ.');
     const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??230000)]);
-    const ctx={id:s.id,board,signal,timing:{wait:reading?190000:30000,...timing},store,platform:'darwin',op:'change',connected:true,meter:s.meter};
+    const ctx={id:s.id,board,signal,timing:{wait:mcpTimeout,...timing},store,platform:'darwin',op:'change',connected:true,meter:s.meter};
     let sent=false,receipt;
     try{
       if((await board.read(512)).trim()==='B512 STOP '+s.id)throw Error('Сессия закрыта на Ubuntu.');
+      if(s.pending){
+        report('Восстанавливаю сессию MCP…');
+        await syncPending(s,ctx);
+      }
       report(ending?'Завершаю сессию…':reading?'Ожидаю результат запроса на Ubuntu…':'Ожидаю результат изменения на Ubuntu…');
       await exchange(ctx,'W512',data);
       sent=true;
       s.n=q.n;
+      if(reading)ctx.timing.wait=timing.wait??190000;
       receipt=reading?decode(await exchange(ctx,'I512'),['nonce','status','result'],32768):
         decode(await exchange(ctx,'R512'),['nonce','status'],512);
       const statuses=ending?['ended']:reading?['ok','failed','denied']:['applied','failed','denied'];
       if(receipt.nonce!==q.nonce||!statuses.includes(receipt.status))throw invalid();
     }catch(error){
+      if(!ending&&!abort.aborted&&(error.code==='ETIMEDOUT'||signal.aborted)){
+        const syncing=!!s.pending;
+        if(!syncing){s.n=q.n;s.pending=q.nonce}
+        event.rename('Сессия · обрыв связи · '+summaryFor(name,args));
+        if(syncing)throw Error('Связь ещё не восстановлена. Команда не отправлена.');
+        throw Error('Связь прервалась. Следующий вызов восстановит сессию без повтора команды. Проверь журнал Ubuntu.');
+      }
       clear();
       if(!signal.aborted){
         const phase=sent?'получение ответа':'отправка запроса';
@@ -124,7 +149,9 @@ function createEditGuest(board,options){
     clearTimeout(ctx.timer);
     ctx.controller.abort();
     ctx.closed=ctx.index?.close().catch(()=>{});
-    ctx.event?.finish(phase==='done'?'done':phase==='idle'?'cancelled':'error');
+    const status=phase==='done'?'done':phase==='idle'?'cancelled':'error';
+    ctx.event?.finish(status);
+    ctx.recovery?.finish(status);
     active=undefined;
     set(phase,message);
   }
@@ -167,15 +194,54 @@ function createEditGuest(board,options){
     };
     ctx.cache=makeCache();
     ctx.meter=createMeter();
-    let last=0;
+    let last=0,lastNonce;
+    async function restart(error){
+      if(ctx!==active||ctx.signal.aborted||error.code!=='ETIMEDOUT')throw error;
+      ctx.recovery??=activity.begin('Восстановление сессии MCP');
+      set('editing',prefix+'Восстанавливаю связь. Права и настройки сохранены.');
+      state.reconnecting=true;
+      // GTK can still own all three outstanding reads. Back off rather than
+      // creating more requests or a new grant. Cancellation interrupts the wait.
+      await pause(timing.reconnect??1000,undefined,{signal:ctx.signal});
+      if(await projectIdentity(ctx.root)!==ctx.rootId)throw Error('Папка проекта изменилась. Выбери её заново.');
+    }
+    async function reply(tag,payload,summary,ending=false){
+      try{
+        await exchange(ctx,tag,JSON.stringify(payload));
+      }catch(error){
+        if(ctx.signal.aborted)throw error;
+        activity.begin('Сбой доставки ответа · '+summary).finish('error');
+        if(ending||error.code!=='ETIMEDOUT')throw Error('Ответ не доставлен. '+error.message);
+        await restart(error);
+      }
+    }
     while(active===ctx){
       const {frames,bytes}=ctx.meter.snapshot();
-      const q=decode(await exchange(ctx,'W512'),['n','nonce','name','args','sig'],65536,['base']);
+      let raw;
+      try{raw=await exchange(ctx,'W512')}
+      catch(error){await restart(error);continue}
       if(ctx!==active)return;
+      const q=decode(raw,['n','nonce','name','args','sig'],65536,['base']);
       if('base' in q&&(typeof q.base!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(q.base)))throw invalid();
-      if(q.n!==last+1||!valid(q.nonce)||typeof q.sig!=='string'||!/^[-_A-Za-z0-9]{86}$/.test(q.sig)||
+      if(!valid(q.nonce)||typeof q.sig!=='string'||!/^[-_A-Za-z0-9]{86}$/.test(q.sig)||
         !verify(null,message(ctx.id,q),ctx.publicKey,Buffer.from(q.sig,'base64url')))throw invalid();
+      const sync=q.name===syncName;
+      if(sync&&('base' in q||!valid(q.args?.nonce)||Object.keys(q.args).length!==1))throw invalid();
+      // Only a no-op bound to the exact previous slot may repeat its number.
+      if(q.n!==last+1&&!(sync&&q.n===last&&q.args.nonce===lastNonce))throw invalid();
+      if(ctx.recovery||sync){
+        if(await projectIdentity(ctx.root)!==ctx.rootId)throw Error('Папка проекта изменилась. Выбери её заново.');
+        if(active!==ctx)return;
+        (ctx.recovery??activity.begin('Восстановление сессии MCP')).finish();
+        ctx.recovery=null;
+        set('editing',prefix+'Связь восстановлена. Ожидаю запросы Codex.');
+      }
       last=q.n;
+      lastNonce=sync?q.args.nonce:q.nonce;
+      if(sync){
+        await reply('R512',{v:1,nonce:q.nonce,status:'ready'},'Восстановление сессии');
+        continue;
+      }
       const ending=q.name==='end_edit_session';
       if(ending&&(!q.args||Object.keys(q.args).length))throw invalid();
       const reading=hasResult(q.name);
@@ -217,15 +283,7 @@ function createEditGuest(board,options){
       }
       const payload={v:1,nonce:q.nonce,status};
       if(reading)payload.result=result;
-      try{
-        await exchange(ctx,reading?'I512':'R512',JSON.stringify(payload));
-      }catch(error){
-        if(!ctx.signal.aborted){
-          activity.begin('Сбой доставки ответа · '+summary).finish('error');
-          throw Error('Ответ не доставлен. '+error.message);
-        }
-        throw error;
-      }
+      await reply(reading?'I512':'R512',payload,summary,ending);
       if(ending){finish(ctx,'done','Сессия MCP завершена.');return}
     }
   }

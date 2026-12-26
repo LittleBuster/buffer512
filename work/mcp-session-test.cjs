@@ -125,6 +125,29 @@ test('Probe uses a fresh invitation, reads no project, exposes no files and logs
   assert.deepEqual((await f.send('mcpClearLog')).log,[]);
 });
 
+test('check_connection accepts a late invitation and stops polling after 20 seconds by default',{timeout:3000},async t=>{
+  const f=fixture(t,{timing:{invite:undefined,invitePoll:1}});
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  // Advance only the invitation clock. The actual probe and receipt still use both peers.
+  t.mock.method(f.board,'read',async()=>{
+    now+=19_999;
+    await f.send('mcpProbe');
+    return '';
+  },{times:1});
+  assert.match(await f.call('check_connection'),/Ubuntu ответила/);
+  await f.wait('done');
+
+  let polls=0;
+  t.mock.method(f.board,'read',async()=>{
+    assert.ok(++polls<=2,'polled beyond the 20-second deadline');
+    now+=polls===1?19_999:1;
+    return '';
+  });
+  await assert.rejects(f.call('check_connection'),/Приглашение не получено/);
+  assert.equal(polls,2);
+});
+
 test('Keychain error is reported to both sides, no plaintext fallback or acknowledgement of storage',async t=>{
   const f=fixture(t,{locked:true});
   await f.review(true);

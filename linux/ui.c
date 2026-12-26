@@ -834,11 +834,13 @@ static void show_mcp(Json *state) {
     if (ready) mcp.saving = FALSE;
     mcp.polling = probing || inviting || pairing || editing || g_str_equal(phase, "waiting") ||
                   g_str_equal(phase, "loading") || g_str_equal(phase, "sending");
-    set(mcp.heading, editing ? "●  Сессия MCP активна" : pairing ? "Подключение к Mac" :
+    gboolean reconnecting = editing && json_object_get_boolean(get(state, "reconnecting"));
+    set(mcp.heading, reconnecting ? "Восстановление связи MCP" :
+        editing ? "●  Сессия MCP активна" : pairing ? "Подключение к Mac" :
         confirm_edits ? "Выбери доступ к папке и сверь код" :
         change ? "Проверь правку на Ubuntu" : review ? "Проверь снимок проекта" :
         probing ? "Проверка связи с Mac" : "Исходники проекта");
-    style(mcp.heading, "live", editing);
+    style(mcp.heading, "live", editing && !reconnecting);
     g_autofree char *live_notice = NULL;
     const char *notice = "Во время обмена ничего не копируй на обоих компьютерах.";
     if (ready)

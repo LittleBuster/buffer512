@@ -1,7 +1,7 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
-const {createGuest,createClient,exchange,stop,decode}=require('./mcp-link.cjs');
+const {createGuest,createClient,exchange,stop,decode,mcpTimeout}=require('./mcp-link.cjs');
 const {validate,sessionTools,sessionChanges}=require('./mcp-tools.cjs');
 const {hasResult}=require('./dev-tools.cjs');
 const {prepareSnapshot,validateSnapshot,querySnapshot}=require('./project.cjs');
@@ -152,7 +152,7 @@ function createSessionClient(board,options={}){
     const hint=check?'На Ubuntu нажми «MCP → Проверить связь».':
       'На Ubuntu выбери «Сессия проекта» и нажми «Поделиться снимком».';
     report(hint);
-    const until=Date.now()+(timing.invite??(check?6500:45000));
+    const until=Date.now()+(timing.invite??(check?mcpTimeout:45000));
     do{
       ctx.signal.throwIfAborted();
       const m=pattern.exec((await board.read(512)).trim());
@@ -162,7 +162,8 @@ function createSessionClient(board,options={}){
     throw Error('Приглашение не получено. '+hint+' Проверь синхронизацию буфера.');
   }
   async function accept(op,abort,report){
-    const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??(op==='check'?35000:230000))]);
+    // Leave time for the handshake and final receipt after a late invitation.
+    const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??(op==='check'?mcpTimeout+35000:230000))]);
     const ctx={board,store,platform:'darwin',timing,op,signal};
     const nonce=token();
     const receipt=(ok,stored=false)=>exchange(ctx,'K512',JSON.stringify({v:1,nonce,ok,stored}));
