@@ -77,6 +77,10 @@ function createEditClient(board,{store,indexMonitor,timing={}}){
       if(receipt.nonce!==q.nonce||!statuses.includes(receipt.status))throw invalid();
     }catch(error){
       clear();
+      if(!signal.aborted){
+        const phase=sent?'получение ответа':'отправка запроса';
+        event.rename('Сессия · сбой · '+phase+' · '+(ending?'завершение сессии':summaryFor(name,args)));
+      }
       if(signal.aborted)await stop(ctx);
       if(sent)throw Error(reading?'Ответ потерян. Проверь журнал Ubuntu перед повтором запроса.':uncertain);
       throw Error('Сессия MCP недоступна. Проверь её на Ubuntu. '+error.message);
@@ -156,6 +160,11 @@ function createEditGuest(board,options){
     set('editing',prefix+'Ожидаю запросы Codex до завершения сессии.');
     ctx.event.finish();
     ctx.connected=true;
+    ctx.onDelay=(tag,op)=>{
+      const phase=tag==='W512'?'приём запроса':'отправка ответа';
+      const action=op==='read'?'повтор чтения':'ожидание записи';
+      return activity.begin('Задержка буфера · '+phase+' · '+action);
+    };
     ctx.cache=makeCache();
     ctx.meter=createMeter();
     let last=0;
@@ -208,7 +217,15 @@ function createEditGuest(board,options){
       }
       const payload={v:1,nonce:q.nonce,status};
       if(reading)payload.result=result;
-      await exchange(ctx,reading?'I512':'R512',JSON.stringify(payload));
+      try{
+        await exchange(ctx,reading?'I512':'R512',JSON.stringify(payload));
+      }catch(error){
+        if(!ctx.signal.aborted){
+          activity.begin('Сбой доставки ответа · '+summary).finish('error');
+          throw Error('Ответ не доставлен. '+error.message);
+        }
+        throw error;
+      }
       if(ending){finish(ctx,'done','Сессия MCP завершена.');return}
     }
   }

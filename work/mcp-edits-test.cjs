@@ -10,6 +10,7 @@ const {createActivity}=require('./mcp-activity.cjs');
 const {createIndexMonitor}=require('./index-monitor.cjs');
 const {createSessionClient,createSessionGuest}=require('./mcp-session.cjs');
 const {createEditGuest}=require('./mcp-edits.cjs');
+const {makeNativeClipboard}=require('./native.cjs');
 const {prepareChange,projectIdentity}=require('./project-change.cjs');
 const {decode}=require('./protocol.cjs');
 
@@ -31,7 +32,8 @@ function fixture(t,opts={}) {
   const options={version:'1.5.1',timing:{...timing,...opts.timing},runGit:opts.runGit,createIndex:opts.createIndex,
     runMemory:opts.runMemory,runEdit:opts.runEdit};
   const guestLog=createActivity();
-  const guest=(opts.direct?createEditGuest:createSessionGuest)(board('guest'),{...options,projectIdentity,activity:guestLog,
+  const guestBoard=opts.wrapGuest?opts.wrapGuest(board('guest')):board('guest');
+  const guest=(opts.direct?createEditGuest:createSessionGuest)(guestBoard,{...options,projectIdentity,activity:guestLog,
     prepareChange:async(...values)=>{
       prepared.push(values[1]);
       return (opts.prepareChange??prepareChange)(...values);
@@ -339,6 +341,66 @@ for(const [action,mode,git] of [
   assert.equal(closed,Number(index));
   await assert.rejects(f.call('project_tree'));
   await assert.rejects(f.call('git_review'));
+});
+
+for(const [operation,after] of [
+  ['read','W512 R'],['read','W512 A'],['read','I512 S'],['read','I512 D'],['write','W512 A']
+])test('one delayed GTK '+operation+' reply after '+after+' preserves the signed session',async t=>{
+  const timeout=50;
+  let delayed=false,queries=0;
+  const f=fixture(t,{
+    wrapGuest(board){
+      let last='',stale;
+      const native=makeNativeClipboard(async msg=>{
+        const reply={id:msg.id,ok:true};
+        if(msg.clipboard==='read')reply.text=await board.read();
+        else{
+          last=msg.text;
+          await board.write(last);
+        }
+        if(!delayed&&msg.clipboard===operation&&last.startsWith(after+' ')){
+          delayed=true;
+          // A lost read callback must not satisfy the next request. The write
+          // itself is already visible to the Mac while its local reply lags.
+          if(operation==='read'){stale=reply;return}
+          await pause(timeout*1.5);
+        }
+        if(stale){native.respond(stale);stale=undefined}
+        native.respond(reply);
+      },'gtk',timeout);
+      return native;
+    },
+    createIndex:()=>({
+      async query(){queries++;return {building:true,processed:123}},
+      async close(){}
+    })
+  });
+  await f.pair();
+  await f.send('mcpEnableIndex');
+  await f.wait('editing');
+  assert.deepEqual(JSON.parse(await f.call('project_summary')),{building:true,processed:123});
+  assert.ok(delayed,'the test never reached the specified GTK operation');
+  assert.equal(queries,1);
+  const phase=after.startsWith('W512')?'приём запроса':'отправка ответа';
+  const action=operation==='read'?'повтор чтения':'ожидание записи';
+  const delays=(await f.send()).log.filter(e=>e.action.startsWith('Задержка буфера'));
+  assert.deepEqual(delays.map(e=>[e.action,e.status]),[['Задержка буфера · '+phase+' · '+action,'done']]);
+  const request=payload(f.writes.a,'W512');
+  assert.equal(request.n,1);
+  assert.equal(payload(f.writes.guest,'I512').nonce,request.nonce);
+  for(const [tag,sender,receiver] of [['W512','a','guest'],['I512','guest','a']]){
+    for(const kind of ['S','R','D','A','F']){
+      const side=kind==='R'||kind==='A'?receiver:sender;
+      const prefix=tag+' '+kind+' ';
+      const frames=f.writes[side].filter(line=>line.startsWith(prefix));
+      assert.equal(new Set(frames).size,1,'missing or changed frame '+prefix);
+    }
+  }
+  if(operation==='write')
+    assert.equal(f.writes.guest.filter(line=>line.startsWith('W512 A ')).length,1,'reissued an acknowledged write');
+  const end=await change(f,'end_edit_session',{},'ended');
+  assert.equal(end.n,2);
+  await f.wait('done');
 });
 
 test('a guest can grant a fresh session after cancelling an unused one',async t=>{

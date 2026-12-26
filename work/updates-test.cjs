@@ -81,3 +81,34 @@ test('native clipboard correlates replies, rejects oversize UTF-8, and times out
   await assert.rejects(cb.read(1024),/не ответил/);
   cb.respond({id:4,ok:true,text:'old'});
 });
+
+test('GTK transfer reads bound outstanding requests, discard late replies and release slots',async()=>{
+  const sent=[],controller=new AbortController();
+  const cb=makeNativeClipboard(msg=>sent.push(msg),'gtk',10);
+  await assert.rejects(cb.read(512,controller.signal),/при чтении/);
+  assert.deepEqual(sent.map(x=>x.id),[1,2,3]);
+  await assert.rejects(cb.read(512,controller.signal),/предыдущие запросы/);
+  assert.equal(sent.length,3);
+  cb.respond({id:1,ok:true,text:'expired'});
+  const next=cb.read(512,controller.signal);
+  cb.respond({id:2,ok:true,text:'stale'});
+  cb.respond({id:3,ok:true,text:'old'});
+  cb.respond({id:4,ok:true,text:'fresh'});
+  assert.equal(await next,'fresh');
+});
+
+test('GTK wait aborts promptly, never retries denial or emits a timed-out write twice',async()=>{
+  const sent=[],controller=new AbortController();
+  const cb=makeNativeClipboard(msg=>sent.push(msg),'wayland',10);
+  const reading=cb.read(512,controller.signal);
+  controller.abort();
+  await assert.rejects(reading,{name:'AbortError'});
+  cb.respond({id:1,ok:true,text:'old'});
+  const signal=new AbortController().signal;
+  const denied=cb.read(512,signal);
+  cb.respond({id:2,ok:false});
+  await assert.rejects(denied,/Нет доступа/);
+  await assert.rejects(cb.write('sample',signal),/при записи/);
+  assert.deepEqual(sent.map(x=>x.clipboard),['read','read','write']);
+  cb.respond({id:3,ok:true});
+});

@@ -25,11 +25,12 @@ function decode(text,fields,max,optional=[]){
 // frame carries the invitation ID. This is correlation, not authentication.
 function channel(board,tag,id,signal,ctx){
   const prefix=tag+' ';
+  const onDelay=op=>ctx.onDelay?.(tag,op);
   let waiting=tag==='W512'&&ctx.platform==='linux';
   return {
     backend:board.backend,
     async read(){
-      const line=(await board.read(512)).trim();
+      const line=(await board.read(512,signal,onDelay)).trim();
       signal.throwIfAborted();
       if(line==='B512 STOP '+id)throw Error('Запрос отменён на другом компьютере.');
       if(waiting&&line.startsWith('B512 INDEX? ')){
@@ -52,7 +53,7 @@ function channel(board,tag,id,signal,ctx){
       if(tag==='W512'&&frame.startsWith('C512 A '))ctx.lastAck=line;
       if(frame.startsWith('C512 F '))ctx.idleFrame=line;
       if(frame.startsWith('C512 A '))ctx.idleFrame=prefix+'F '+frame.split(' ')[2];
-      await board.write(line);
+      await board.write(line,signal,onDelay);
       ctx.meter?.write(line);
     }
   };
