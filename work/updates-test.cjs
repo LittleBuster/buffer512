@@ -70,7 +70,7 @@ test('sign out aborts pending lookup and parallel checks share a single request'
 });
 test('native clipboard correlates replies, rejects oversize UTF-8, and times out',async()=>{
   const sent=[];
-  const cb=makeNativeClipboard(msg=>sent.push(msg),'gtk',50);
+  const cb=makeNativeClipboard(msg=>sent.push(msg),'linux',50);
   const a=cb.read(3),b=cb.read(4);
   cb.respond({id:2,ok:true,text:'КЯ'});
   cb.respond({id:1,ok:true,text:'КЯ'});
@@ -83,10 +83,10 @@ test('native clipboard correlates replies, rejects oversize UTF-8, and times out
   cb.respond({id:4,ok:true,text:'old'});
 });
 
-test('MCP gives GTK 20 seconds total, retries at 3 and 6 seconds and never duplicates writes',async t=>{
+test('MCP gives clipboard bridge 20 seconds total, retries at 3 and 6 seconds and never duplicates writes',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const sent=[],events=[],signal=new AbortController().signal;
-  const cb=makeNativeClipboard(msg=>sent.push(msg),'gtk');
+  const cb=makeNativeClipboard(msg=>sent.push(msg),'linux');
   const delayed=op=>{events.push(op)};
   const read=cb.read(512,signal,delayed,mcpTimeout);
   const write=cb.write('frame',signal,delayed,mcpTimeout);
@@ -103,9 +103,9 @@ test('MCP gives GTK 20 seconds total, retries at 3 and 6 seconds and never dupli
   assert.equal(sent.length,4);
 });
 
-test('GTK transfer reads bound outstanding requests, discard late replies and release slots',async()=>{
+test('clipboard bridge transfer reads bound outstanding requests, discard late replies and release slots',async()=>{
   const sent=[],controller=new AbortController();
-  const cb=makeNativeClipboard(msg=>sent.push(msg),'gtk',10);
+  const cb=makeNativeClipboard(msg=>sent.push(msg),'linux',10);
   await assert.rejects(cb.read(512,controller.signal),/при чтении/);
   assert.deepEqual(sent.map(x=>x.id),[1,2,3]);
   await assert.rejects(cb.read(512,controller.signal),/предыдущие запросы/);
@@ -118,7 +118,7 @@ test('GTK transfer reads bound outstanding requests, discard late replies and re
   assert.equal(await next,'fresh');
 });
 
-test('GTK wait aborts promptly, never retries denial or emits a timed-out write twice',async()=>{
+test('clipboard bridge wait aborts promptly, never retries denial or emits a timed-out write twice',async()=>{
   const sent=[],controller=new AbortController();
   const cb=makeNativeClipboard(msg=>sent.push(msg),'wayland',10);
   const reading=cb.read(512,controller.signal);

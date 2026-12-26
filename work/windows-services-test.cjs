@@ -5,8 +5,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {join}=require('node:path');
 const {tmpdir}=require('node:os');
-const {randomBytes}=require('node:crypto');
-const {createServices}=require('../windows/services.cjs');
+const {randomBytes,createCipheriv}=require('node:crypto');
+const {createServices}=require('../desktop/services.cjs');
 const {describe}=require('./mcp-activity.cjs');
 
 const token='github_pat_'+'t'.repeat(28);
@@ -39,7 +39,7 @@ function fixture(t) {
   const dir=fs.mkdtempSync(join(tmpdir(),'clip512-windows-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:3}));
   const root=join(dir,'App Data'),session=join(root,'Session');
-  const keys=keyring(), app=createServices(root,keys);
+  const keys=keyring(), app=createServices(root,keys,'win32');
   return {root,session,keys,app,project:join(session,'project.b512'),github:join(session,'github.b512')};
 }
 
@@ -53,7 +53,7 @@ test('Windows stores a snapshot and a GitHub token separately, only on explicit 
   assert.equal(fs.existsSync(root),false);
   await app.saveToken(token);
   await app.vault.save(snapshot);
-  const reopened=createServices(root,keys);
+  const reopened=createServices(root,keys,'win32');
   assert.equal(await reopened.loadToken(),token);
   assert.deepEqual(await reopened.vault.load(),snapshot);
   assert.deepEqual(fs.readdirSync(session).sort(),['github.b512','project.b512']);
@@ -76,7 +76,7 @@ test('Windows stores a snapshot and a GitHub token separately, only on explicit 
 
 test('Windows activity log reflects other processes, preserves order, omits arguments and clears independently',async t=>{
   const {root,app,keys}=fixture(t);
-  const other=createServices(root,keys);
+  const other=createServices(root,keys,'win32');
   await app.vault.save(snapshot);
   await other.saveToken(token);
   const pending=other.activity.begin(describe('grep',{query:token}));
@@ -107,7 +107,7 @@ test('Electron 45 unavailable or failed async encryption never falls back to syn
   await assert.rejects(app.vault.save(snapshot),failure);
   assert.equal(fallback,false);
   assert.equal(fs.existsSync(root),false);
-  const legacy=createServices(root,keys.sync);
+  const legacy=createServices(root,keys.sync,'win32');
   await legacy.saveToken(token);
   assert.equal(await legacy.loadToken(),token);
   assert.equal(await app.loadToken(),token);
@@ -125,7 +125,7 @@ test('Storage rejects invalid snapshots, malformed tokens, damaged ciphertext an
   await assert.rejects(app.saveToken('123'),failure);
   assert.equal(fs.existsSync(root),false);
   await app.vault.save(snapshot);
-  await assert.rejects(createServices(root,keyring()).vault.load(),failure);
+  await assert.rejects(createServices(root,keyring(),'win32').vault.load(),failure);
   const original=fs.readFileSync(project);
   const {result}=await keys.decryptStringAsync(original);
   for(const text of ['{',JSON.stringify({...snapshot,v:0}),' '.repeat(200001)+JSON.stringify(snapshot)]) {
@@ -166,7 +166,7 @@ test('Key rotation refreshes ciphertext but cannot recreate a concurrently forgo
   keys.decryptStringAsync=async bytes=>({...await decrypt(bytes),shouldReEncrypt:true});
   assert.deepEqual(await app.vault.load(),snapshot);
   assert.notDeepEqual(fs.readFileSync(project),before);
-  const other=createServices(root,keys), seal=keys.encryptStringAsync;
+  const other=createServices(root,keys,'win32'), seal=keys.encryptStringAsync;
   keys.encryptStringAsync=async text=>{await other.vault.forget();return seal(text)};
   await app.vault.load();
   assert.equal(fs.existsSync(project),false);
@@ -205,4 +205,122 @@ test('Unsafe files, hard links and redirected directories cannot be read, replac
     fs.renameSync(moved,path);
   }
   assert.deepEqual(fs.readFileSync(project),saved);
+});
+
+test('Linux exposes credentials only and does not fall back to basic_text',async t=>{
+  const {root,keys,github}=fixture(t);
+  const app=createServices(root,keys,'linux');
+  assert.equal(app.vault,undefined);
+  assert.equal(app.activity,undefined);
+  assert.equal(await app.viewer(),'unknown');
+  assert.equal(await app.loadToken(),null);
+  await assert.rejects(app.saveToken(token),failure);
+  for(const backend of ['basic_text','unknown',null]){
+    keys.getSelectedStorageBackend=()=>backend;
+    await assert.rejects(app.saveToken(token),failure);
+    assert.ok(!fs.existsSync(root));
+  }
+  for(const backend of ['gnome_libsecret','kwallet','kwallet5','kwallet6']){
+    keys.getSelectedStorageBackend=()=>backend;
+    await app.saveToken(token);
+    assert.equal(await app.loadToken(),token);
+    assert.ok(!fs.readFileSync(github).includes(token));
+    keys.getSelectedStorageBackend=()=> 'basic_text';
+    await assert.rejects(app.loadToken(),failure);
+    await app.forgetToken();
+    assert.equal(await app.loadToken(),null);
+  }
+});
+
+// Simulate the old macOS Keychain and the previous CryptoKit file format.
+// No subprocess is launched and no real home directory or credential is used.
+function macFixture(t){
+  const {root,keys}=fixture(t);
+  const support=join(root,'Library','Application Support');
+  fs.mkdirSync(support,{recursive:true,mode:0o700});
+  const session=join(support,'Clip512','Session'),file=join(session,'project.b512');
+  const key=randomBytes(32);
+  key[0]=0;
+  key[31]=10;
+  const calls=[];
+  const system={remembered:false,processes:'',key,raw:false};
+  async function runMac(path,args){
+    calls.push([path,args]);
+    if(path==='/bin/ps')return Buffer.from(system.processes);
+    if(path==='/usr/bin/defaults'){
+      assert.deepEqual(args.slice(1),['local.clip512.desktop','rememberReleaseLogin']);
+      if(args[0]==='delete')system.remembered=false;
+      return Buffer.from(system.remembered?'1\n':'0\n');
+    }
+    assert.equal(path,'/usr/bin/security');
+    if(args[2]==='project.b512'){
+      if(args[0]==='delete-generic-password'){system.key=null;return}
+      if(!system.key)return null;
+      return system.raw?Buffer.concat([system.key,Buffer.from('\n')]):Buffer.from(system.key.toString('hex')+'\n');
+    }
+    assert.equal(args[2],'LittleBuster/buffer512');
+    if(args[0]==='delete-generic-password')return;
+    return Buffer.from(token+'\n');
+  }
+  function writeOld(){
+    fs.mkdirSync(session,{recursive:true,mode:0o700});
+    const header=Buffer.from('B512P1'),nonce=randomBytes(12);
+    const cipher=createCipheriv('aes-256-gcm',key,nonce);
+    cipher.setAAD(header);
+    const raw=Buffer.concat([header,nonce,cipher.update(JSON.stringify(snapshot)),cipher.final(),cipher.getAuthTag()]);
+    fs.writeFileSync(file,raw,{mode:0o600});
+    return raw;
+  }
+  const open=()=>createServices(join(root,'Electron'),keys,'darwin',{home:root,runMac});
+  return {app:open(),open,session,file,system,calls,writeOld};
+}
+
+test('Mac keeps MCP file locations and loads authenticated CryptoKit snapshots with binary or hex keys',async t=>{
+  const {app,open,session,file,system,calls,writeOld}=macFixture(t);
+  assert.equal(app.vault.exists(),false);
+  assert.equal(await app.vault.load(),null);
+  const prior=writeOld();
+  assert.equal(app.vault.exists(),true);
+  assert.equal(calls.length,0);
+  assert.deepEqual(await app.vault.load(),snapshot);
+  system.raw=true;
+  assert.deepEqual(await app.vault.load(),snapshot);
+  assert.deepEqual(fs.readFileSync(file),prior);
+  const corrupt=Buffer.from(prior);
+  corrupt[corrupt.length-1]^=1;
+  fs.writeFileSync(file,corrupt);
+  await assert.rejects(app.vault.load(),failure);
+  fs.writeFileSync(file,prior);
+  await app.vault.save({...snapshot,created:456});
+  assert.ok(!fs.readFileSync(file).includes('src/main.c'));
+  app.activity.begin('Тест').finish();
+  assert.ok(fs.existsSync(join(session,'activity.json')));
+  const reopened=open();
+  assert.equal(reopened.entries()[0].action,'Тест');
+  assert.deepEqual(await reopened.vault.load(),{...snapshot,created:456});
+  await reopened.vault.forget();
+  assert.equal(app.vault.exists(),false);
+  writeOld();
+  await app.vault.forget();
+  assert.equal(system.key,null);
+  assert.equal(app.vault.exists(),false);
+});
+
+test('Mac legacy login respects opt-in and logout, viewer status only inspects process names',async t=>{
+  const {app,system,calls}=macFixture(t);
+  assert.equal(await app.loadToken(),null);
+  assert.equal(calls.some(([p])=>p==='/usr/bin/security'),false);
+  system.remembered=true;
+  assert.equal(await app.loadToken(),token);
+  await app.saveToken('github_pat_'+'y'.repeat(30));
+  assert.notEqual(await app.loadToken(),token);
+  await app.forgetToken();
+  assert.equal(system.remembered,false);
+  assert.equal(await app.loadToken(),null);
+  assert.equal(await app.viewer(),'unknown');
+  system.processes='/usr/bin/bash\n/usr/local/bin/remote-viewer-backup\n';
+  assert.equal(await app.viewer(),'not_seen');
+  system.processes+='/Applications/Viewer512.app/Contents/MacOS/Viewer512\n';
+  assert.equal(await app.viewer(),'detected');
+  assert.ok(!JSON.stringify(calls).includes(token));
 });

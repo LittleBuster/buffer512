@@ -10,9 +10,35 @@
 | [cache.svg](cache.svg) | Результаты трёх запросов `read_source` через имитацию буфера. |
 | [mcp.png](mcp.png), [editor.png](editor.png), [calibration.png](calibration.png) | Интерфейс [work/ui.html](../../work/ui.html) в WebKit на Mac. Для иллюстрации использованы тестовые данные журнала, C-код и параметры калибровки. |
 
+## Схемы по разделам
+
+| Тема | Иллюстрации и источник данных |
+|---|---|
+| Установка | [Выбор двух пакетов](quick-start.svg) и [публикация выпуска](release.svg) соответствуют матрице [GitHub Actions](../../.github/workflows/build.yml). |
+| Тест буфера | [Лимиты пакетов](limits.svg) взяты из примера на вкладке «Тест буфера». Они относятся к передаче текста на вкладке «Код». |
+| Подключение | [Настройки Codex](codex-setup.svg) и [сверка кода](pairing.svg) показывают порядок действий. Код вымышлен. Для подключения используй цифры из своей сессии. |
+| Команды | [Распределение 93 команд](commands.svg) по восьми разделам [справочника MCP](../mcp.md). Длина каждой дуги пропорциональна числу команд. |
+| Чтение кода | [Размер файла](file-limits.svg), [снимок и рабочая копия](reading.svg), [обновление индекса](index-refresh.svg) по [описанию индекса](../index.md). |
+| Драйвер SPI | [Граф вызовов](calls.svg) и [условная компиляция](ifdefs.svg) на учебных примерах. [Микросхема и сигналы](spi-driver.jpg) — иллюстрация к задаче о драйвере, без привязки к конкретной модели или измерению. |
+| Изменение кода | [Контрольная точка и откат](rollback.svg) по [правилам предпросмотра](../editing.md#предпросмотр-и-применение). |
+| Передача | [Пакет из восьми чтений](batch.svg) показывает порядок ответов при параллельной работе на Ubuntu. |
+| Git | [Сравнение веток](branches.svg) на примере двух независимых изменений истории и [подготовка коммита](staging.svg). Пунктиром показано возможное слияние. |
+| Данные и связь | [Хранение на двух компьютерах](storage.svg) и [проверка связи](connection-test.svg) по [инструкции подключения](../connection.md). |
+
+Статус сборки в шапке README показывает GitHub Actions для ветки `main`. Остальные [значки](../badges) хранятся в репозитории. При изменении списка команд обнови числа в справочнике, в README, на [диаграмме](commands.svg) и на значках [MCP](../badges/mcp.svg) и [Git](../badges/git.svg).
+
+<details>
+<summary>Промпт иллюстрации SPI для встроенного генератора изображений</summary>
+
+```text
+Create a single ultra-wide 3:1 cinematic horizontal editorial illustration for the SPI flash driver chapter of Buffer512, a dark navy and mint developer handbook. Premium dark-mode isometric 3D technical art, a macro close-up along a matte midnight-navy printed circuit board filling the full canvas. On the left third a large realistic black graphite 8-pin SOIC SPI flash memory chip with a tiny pin-one dot, blank top, four neatly bent silver gull-wing pins on each of its two long edges, perfectly seated on copper pads. From the chip, a few precise parallel turquoise and ice-blue luminous PCB traces flow to the right with tasteful 45-degree bends and small vias. At right they transition into a gorgeous floating translucent smoked-glass logic analyzer pane showing two crisp sparse square-wave digital traces, mint clock above and blue data below, on a very subtle technical grid, no labels. The entire composition should read instantly even at 800 px. Camera angled from slightly above. Low-key studio lighting, fine highlights, quiet unlit areas, realistic soft cast shadows, delicate metallic reflections, enough margin around the main subjects. Clean restrained color palette charcoal navy, seafoam #83e5c1, sky blue #70c4fa. A single unified scene without panels or borders. No text, lettering, digits, logos, watermarks, robots, people, cables or stray symbols.
+```
+
+</details>
+
 ## Данные для схемы кэша
 
-За основу взят стенд из [mcp-edits-test.cjs](../../work/mcp-edits-test.cjs) и настоящий [индекс](../../work/project-index.cjs). В тестовую папку положили `main.c` с первыми 170 строками [linux/ui.c](../../linux/ui.c) на коммите `dc49bbf`. В одной сессии с правом чтения трижды вызвали `read_source` с `{"path":"main.c","end_line":170}`. Между вторым и третьим чтением заменили в комментарии `GTK access` на `GTK widget access`. Размер UTF-8 вырос с 8053 до 8060 байт.
+За основу взят стенд из [mcp-edits-test.cjs](../../work/mcp-edits-test.cjs) и настоящий [индекс](../../work/project-index.cjs). В тестовую папку положили `main.c` с первыми 170 строками [linux/ui.c](https://github.com/LittleBuster/buffer512/blob/dc49bbf64e85a70dfdfac884f4ad5e524fd6a186/linux/ui.c) на коммите `dc49bbf`. В одной сессии с правом чтения трижды вызвали `read_source` с `{"path":"main.c","end_line":170}`. Между вторым и третьим чтением заменили в комментарии `GTK access` на `GTK widget access`. Размер UTF-8 вырос с 8053 до 8060 байт.
 
 Для каждого чтения посчитали пакеты `I512 D` и суммарный размер всех записей от Ubuntu. Запросы со стороны Mac в значения на диаграмме не входят.
 

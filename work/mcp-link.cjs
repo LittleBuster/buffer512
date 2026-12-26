@@ -142,7 +142,7 @@ function createClient(board,{store,timing={}}={}){
   };
 }
 
-// A single, manually armed request. Only local GTK actions can supply a
+// A single, manually armed request. Only local UI actions can supply a
 // root, initiate filesystem access or authorize the exact preview to send.
 function createGuest(board,{store,query,timing={},activity}){
   let session;

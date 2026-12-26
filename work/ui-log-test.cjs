@@ -50,8 +50,8 @@ function indexWindow(request){
   let next;
   const schedule=(fn,ms)=>{assert.equal(ms,2000);next=fn;return fn};
   const cancel=fn=>{if(next===fn)next=null};
-  const render=new Function('$','request','document','setTimeout','clearTimeout','num','logTime',fragment+'\nreturn renderIndex;')
-    (lookup,request,doc,schedule,cancel,String,new Intl.DateTimeFormat('ru-RU'));
+  const render=new Function('$','request','document','setTimeout','clearTimeout','num','logTime','guest',fragment+'\nreturn renderIndex;')
+    (lookup,request,doc,schedule,cancel,String,new Intl.DateTimeFormat('ru-RU'),false);
   return {map,render,doc,timer:()=>next};
 }
 

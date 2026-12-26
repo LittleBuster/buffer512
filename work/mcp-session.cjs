@@ -17,7 +17,7 @@ const invitation=(op,id)=>'B512 '+(op==='check'?'CHECK':'SHARE')+' '+id;
 const starts=['mcpPrepare','mcpPrepareSaved','mcpProbe'];
 const base=(phase,message)=>({phase,message,request:'',preview:'',saved:false,progress:0});
 
-// Local GTK actions are the only way to prepare files and to publish a preview.
+// Local editor actions are the only way to prepare files and to publish a preview.
 // A challenge cannot choose paths, change persistence, or request another read.
 function createSessionGuest(board,options){
   const {version,store,timing={},prepare=prepareSnapshot,activity=createActivity()}=options;

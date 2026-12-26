@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="177" viewBox="0 0 960 177" role="img" aria-labelledby="title desc">
+<title id="title">Как прочитать нужную версию файла</title>
+<desc id="desc">После получения снимка read_file читает его локально. При активной сессии с индексом read_source читает файл на диске Ubuntu.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+</defs>
+<rect x="1" y="1" width="958" height="175" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="173" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(41.5 35.5) scale(1.2917)">
+<path d="M1 7 12 2 23 7 12 12zM2 12l10 5 10-5M2 17l10 5 10-5" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="93" y="59" font-size="24" fill="#7fe7c5" font-weight="600" font-family="Menlo, Consolas, monospace">read_file</text>
+<path d="M298 51H364 m-9 -8 9 8-9 8" stroke="#7fe7c5" stroke-width="2.7" fill="none"/>
+<text x="395" y="59" font-size="23" fill="#eff7ff" font-weight="600">Снимок</text>
+<text x="638" y="59" font-size="21" fill="#b6cadb" font-weight="500">На момент передачи</text>
+<path d="M35 88h890" stroke="#30495f" stroke-width="1.5" fill="none"/>
+<g transform="translate(41.5 110.5) scale(1.2917)">
+<path d="M2 7V4h7l3 3h10v13H2V7M2 10h20" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="93" y="134" font-size="24" fill="#78cfff" font-weight="600" font-family="Menlo, Consolas, monospace">read_source</text>
+<path d="M298 126H364 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<text x="395" y="134" font-size="23" fill="#eff7ff" font-weight="600">Файл на Ubuntu</text>
+<text x="638" y="134" font-size="21" fill="#b6cadb" font-weight="500">На момент запроса</text>
+</g>
+</svg>

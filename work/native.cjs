@@ -1,10 +1,10 @@
 'use strict';
 const {transferTimeout}=require('./protocol.cjs');
-// GTK owns the system clipboard. Reads occur only during explicit operations.
+// Electron owns the system clipboard. Reads occur only during explicit operations.
 function makeNativeClipboard(emit,backend,timeout=3000) {
   let index=0;
   const requests=new Map(),reads=new Set();
-  // gtk_clipboard_request_text has no cancel handle. Count even abandoned
+  // An in-flight clipboard read has no cancel handle. Count even abandoned
   // requests until their callback arrives, without retaining their promises.
   const maxReads=3;
   function operation(clipboard,options,signal,onDelay,limit=timeout*3){
@@ -17,7 +17,7 @@ function makeNativeClipboard(emit,backend,timeout=3000) {
       // (including the last STOP check before a write) keep a single attempt.
       const budget=signal?limit:timeout;
       // Retry reads early, then give the last callback the remaining budget.
-      // A longer deadline must not create more outstanding GTK requests.
+      // A longer deadline must not create more outstanding clipboard requests.
       let id,timer,elapsed=0,delayEvent;
       function finish(error,value){
         clearTimeout(timer);

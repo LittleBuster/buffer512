@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="234" viewBox="0 0 960 234" role="img" aria-labelledby="title desc">
+<title id="title">Контрольная точка перед правками</title>
+<desc id="desc">Сохрани состояние выбранных файлов. После правок можно вызвать rollback для просмотра плана. Откат выполняется только с dry_run: false и совпадающим expected_plan.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+</defs>
+<rect x="1" y="1" width="958" height="232" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="230" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(40.5 32.5) scale(1.2917)">
+<path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="87" y="56" font-size="23" fill="#7fe7c5" font-weight="600" font-family="Menlo, Consolas, monospace">checkpoint</text>
+<text x="141" y="103" font-size="21" fill="#eff7ff" font-weight="500" text-anchor="middle">Копия файлов</text>
+<path d="M255 73H321 m-9 -8 9 8-9 8" stroke="#587388" stroke-width="2.7" fill="none"/>
+<g transform="translate(358.5 32.5) scale(1.2917)">
+<path d="M3 16 17 2l5 5L8 21l-6 1zM14 5l5 5M3 16l5 5" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="406" y="56" font-size="23" fill="#78cfff" font-weight="600" font-family="Menlo, Consolas, monospace">multi_edit</text>
+<text x="460" y="103" font-size="21" fill="#eff7ff" font-weight="500" text-anchor="middle">Правки</text>
+<path d="M577 73H643 m-9 -8 9 8-9 8" stroke="#587388" stroke-width="2.7" fill="none"/>
+<g transform="translate(689.5 32.5) scale(1.2917)">
+<path d="M3 9a9.3 9.3 0 1 1 1 8M3 3v6h6" stroke="#ffd08b" stroke-width="1.75" fill="none"/>
+</g>
+<text x="737" y="56" font-size="23" fill="#ffd08b" font-weight="600" font-family="Menlo, Consolas, monospace">rollback</text>
+<text x="781" y="103" font-size="21" fill="#eff7ff" font-weight="500" text-anchor="middle">Просмотр плана</text>
+<path d="M782 119v21q0 11-11 11H157q-13 0-13-13v-17m-9 10 9-10 9 10" stroke="#ffd08b" stroke-width="2.2" fill="none" stroke-dasharray="6 5"/>
+<g transform="translate(42 178) scale(1.1667)">
+<path d="M12 2 21 5v6q0 7-9 11Q3 18 3 11V5zM8 12l3 3 5-6" stroke="#ffd08b" stroke-width="1.75" fill="none"/>
+</g>
+<text x="83" y="200" font-size="22" fill="#eff7ff" font-weight="600">Для отката</text>
+<text x="249" y="200" font-size="21" fill="#ffd08b" font-weight="500" font-family="Menlo, Consolas, monospace">dry_run: false</text>
+<text x="479" y="200" font-size="21" fill="#b6cadb" font-weight="600">и</text>
+<text x="527" y="200" font-size="21" fill="#ffd08b" font-weight="500" font-family="Menlo, Consolas, monospace">expected_plan</text>
+<text x="723" y="200" font-size="21" fill="#b6cadb" font-weight="500">из ответа</text>
+</g>
+</svg>

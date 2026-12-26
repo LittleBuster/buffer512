@@ -64,10 +64,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-22.04, target: ubuntu, arch: x64, artifact: Clip512-ubuntu-x86_64}
-          - {os: macos-15, target: mac-arm, arch: arm64, mac: arm64, artifact: Clip512-macOS-arm64.zip}
-          - {os: macos-15-intel, target: mac-intel, arch: x64, mac: x86_64, artifact: Clip512-macOS-x86_64.zip}
-          - {os: windows-2025, target: windows, arch: x64, artifact: Clip512-Windows-x86_64.zip}
+          - {os: ubuntu-22.04, target: ubuntu, arch: x64, artifact: Clip512-linux-x86_64.AppImage}
+          - {os: macos-15, target: mac-arm, arch: arm64, mac: arm64, artifact: Clip512-macOS-arm64.dmg}
+          - {os: macos-15-intel, target: mac-intel, arch: x64, mac: x86_64, artifact: Clip512-macOS-x86_64.dmg}
+          - {os: windows-2025, target: windows, arch: x64, artifact: Clip512-Windows-x86_64.exe}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -84,34 +84,38 @@ jobs:
       - name: Set package version
         shell: bash
         run: printf '%s\n' "$RELEASE_VERSION" > VERSION
-      - name: Install GTK runtime for the Ubuntu 22.04 compatibility test
+      - name: Install pinned Electron build dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Unit and protocol tests
+        if: runner.os != 'Windows'
+        run: npm test
+      - name: Prepare Linux desktop and virtual display
         if: runner.os == 'Linux'
         run: |
           sudo apt-get -qq update
-          sudo apt-get install -y --no-install-recommends libgtk-3-0
-      - name: Unit and protocol tests
-        if: runner.os != 'Windows'
-        run: scripts/test.sh
-      - name: Build and verify GTK, Node and LLVM on Ubuntu 20.04 (glibc 2.31)
+          sudo apt-get install -y --no-install-recommends libgtk-3-0 libnss3 libasound2 libgbm1 libstdc++6 xvfb xauth fonts-dejavu-core binutils
+      - name: Build AppImage and test the packaged GUI on Ubuntu 22.04
         if: runner.os == 'Linux'
-        run: scripts/build-linux-focal.sh
-      - name: Verify embedded clangd and clang-format on Ubuntu 22.04
+        run: |
+          npm run dist:linux
+          scripts/test-binary.sh
+          scripts/test-focal.sh
+      - name: Test all three renderer roles with simulated IPC
         if: runner.os == 'Linux'
-        run: scripts/test-binary.sh
-      - name: Build and verify signed Mac bundle
+        run: xvfb-run -a node_modules/.bin/electron work/ui-electron-smoke.cjs
+      - name: Build DMG and verify the installed Mac app
         if: runner.os == 'macOS'
         run: |
-          scripts/build-mac.sh
+          npm run dist:mac -- --${{ matrix.arch }}
           node work/package-test.cjs
       - name: Windows protocol and storage tests
         if: runner.os == 'Windows'
         run: node --test work/mcp-tools-test.cjs work/c-outline-test.cjs work/ui-log-test.cjs work/windows-services-test.cjs work/mcp-server-test.cjs work/mcp-session-test.cjs work/session-transfer-test.cjs work/updates-test.cjs work/release-version-test.cjs
-      - name: Install pinned packaging tools
+      - name: Build Windows installer and verify the installed app
         if: runner.os == 'Windows'
-        run: npm ci --prefix windows --ignore-scripts --no-audit --no-fund
-      - name: Build and run unpacked Windows application
-        if: runner.os == 'Windows'
-        run: node scripts/build-windows.cjs
+        run: |
+          npm run dist:win
+          node scripts/test-windows.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
@@ -121,7 +125,7 @@ jobs:
           retention-days: 7
 
   compatibility:
-    name: Run Ubuntu binary on 24.04
+    name: Check AppImage runtime on Ubuntu 24.04
     needs: [version, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -133,12 +137,11 @@ jobs:
         with:
           name: ubuntu
           path: outputs
-      - name: Verify embedded clangd and clang-format on Ubuntu 24.04
-        env:
-          RELEASE_VERSION: ${{ needs.version.outputs.value }}
+      - name: Verify embedded Electron, clangd and clang-format on Ubuntu 24.04
         run: |
-          printf '%s\n' "$RELEASE_VERSION" > VERSION
-          scripts/test-binary.sh
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libstdc++6 binutils
+          scripts/test-binary.sh --runtime-only
 
   release:
     name: Publish verified packages
@@ -164,7 +167,7 @@ jobs:
         working-directory: packages
         run: |
           set -euo pipefail
-          sha256sum Clip512-ubuntu-x86_64 Clip512-macOS-{arm64,x86_64}.zip Clip512-Windows-x86_64.zip > SHA256SUMS.txt
+          sha256sum Clip512-linux-x86_64.AppImage Clip512-macOS-{arm64,x86_64}.dmg Clip512-Windows-x86_64.exe > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
       - name: Record the tested version on main and tag it
         if: github.ref == 'refs/heads/main'
@@ -190,5 +193,5 @@ jobs:
           set -euo pipefail
           tag="v$RELEASE_VERSION"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Буфер 512 · $tag" --notes 'В файл для Ubuntu встроены clangd и clang-format. Для диагностики C/C++, определения типов и форматирования устанавливать эти пакеты не нужно. Вкладка MCP теперь открывается первой. Для работы с Git на Ubuntu включи «Git» при выдаче разрешения. Добавлены просмотр diff, проверка конфликтов, коммиты и rebase. Сессии MCP и временные снимки теперь без ограничения по времени. Ubuntu строит локальный индекс C/C++ и передаёт запрошенные фрагменты. Обнови оба приложения и настройки MCP в Codex. На Ubuntu выбери папку, нажми «Сессия MCP» и попроси Codex вызвать `start_edit_session`. Сверь код, выбери «Только правки», «Только индекс» или «Индекс и правки» и нажми «Разрешить». Чтобы отозвать доступ, нажми «Завершить сессию». Для macOS выбери ZIP arm64 или x86_64, на Windows распакуй ZIP целиком, на Ubuntu разреши выполнение файла. [Инструкция](https://github.com/LittleBuster/buffer512#readme).' \
-            Clip512-ubuntu-x86_64 Clip512-macOS-{arm64,x86_64}.zip Clip512-Windows-x86_64.zip SHA256SUMS.txt
+            --title "Буфер 512 · $tag" --notes "На Mac открой DMG для своего процессора и перенеси «Буфер 512» в «Программы». На Windows запусти установщик EXE. На Linux разреши выполнение AppImage. Обнови оба приложения и при необходимости путь к серверу MCP в Codex. [Инструкция](https://github.com/LittleBuster/buffer512/blob/$tag/README.md)." \
+            Clip512-linux-x86_64.AppImage Clip512-macOS-{arm64,x86_64}.dmg Clip512-Windows-x86_64.exe SHA256SUMS.txt

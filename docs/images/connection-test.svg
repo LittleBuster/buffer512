@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="240" viewBox="0 0 960 240" role="img" aria-labelledby="title desc">
+<title id="title">Диагностика связи</title>
+<desc id="desc">Сначала проверь обмен коротким текстом в обоих направлениях. Если он не проходит, проверь общий буфер в Remote Viewer. Если проходит, запусти проверку на Ubuntu и вызови check_connection в Codex.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+<linearGradient id="glass" x2="0" y2="1">
+<stop stop-color="#1b3145"/>
+<stop offset="1" stop-color="#101e2d"/>
+</linearGradient>
+</defs>
+<rect x="1" y="1" width="958" height="238" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="236" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<rect x="23" y="43" width="301" height="155" rx="15" fill="url(#glass)" stroke="#30495f" stroke-width="1.5"/>
+<g transform="translate(152 63) scale(1.6667)">
+<path d="M9 15l6-6M6 10l-2 2a5.6 5.6 0 0 0 8 8l2-2M10 6l2-2a5.6 5.6 0 0 1 8 8l-2 2" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="173" y="138" font-size="23" fill="#eff7ff" font-weight="600" text-anchor="middle">Текст копируется</text>
+<text x="173" y="168" font-size="23" fill="#eff7ff" font-weight="600" text-anchor="middle">в обе стороны?</text>
+<path d="M324 120h25q18 0 18-18V77q0-16 16-16h97 M367 99v65q0 16 16 16h97" stroke="#587388" stroke-width="2.5" fill="none"/>
+<path d="M447 61H493 m-9 -8 9 8-9 8" stroke="#ffd08b" stroke-width="2.7" fill="none"/>
+<path d="M447 180H493 m-9 -8 9 8-9 8" stroke="#7fe7c5" stroke-width="2.7" fill="none"/>
+<text x="418" y="46" font-size="21" fill="#ffd08b" font-weight="700" text-anchor="middle">Нет</text>
+<text x="418" y="164" font-size="21" fill="#7fe7c5" font-weight="700" text-anchor="middle">Да</text>
+<rect x="511" y="16" width="427" height="93" rx="13" fill="#232526" stroke="#54483a" stroke-width="1.5"/>
+<g transform="translate(532 45) scale(1.4167)">
+<path d="M4 16V5q0-2 2-2h12q2 0 2 2v11zM4 16l-3 4h22l-3-4M10 18h4" stroke="#ffd08b" stroke-width="1.75" fill="none"/>
+</g>
+<text x="585" y="54" font-size="23" fill="#ffd08b" font-weight="600">Remote Viewer</text>
+<text x="585" y="86" font-size="21" fill="#eff7ff" font-weight="500">Проверь общий буфер</text>
+<rect x="511" y="132" width="427" height="92" rx="13" fill="#102b2b" stroke="#235450" stroke-width="1.5"/>
+<g transform="translate(532 161) scale(1.4167)">
+<path d="M1 12h5l4-9 4.5 18 3-9H23" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="585" y="170" font-size="22" fill="#7fe7c5" font-weight="600">Ubuntu → Проверить связь</text>
+<text x="585" y="202" font-size="21" fill="#eff7ff" font-weight="500" font-family="Menlo, Consolas, monospace">Codex → check_connection</text>
+</g>
+</svg>

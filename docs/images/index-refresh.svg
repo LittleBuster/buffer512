@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="228" viewBox="0 0 960 228" role="img" aria-labelledby="title desc">
+<title id="title">Когда обновить индекс</title>
+<desc id="desc">При включённом индексе Buffer512 обновляет его после переключения Git. После внешнего изменения запусти project_summary с refresh или get_changes.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+</defs>
+<rect x="1" y="1" width="958" height="226" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="224" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(34 45) scale(1.5000)">
+<path d="M5 8v8m0-4h7q6 0 6-5M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="89" y="57" font-size="23" fill="#eff7ff" font-weight="600">Ветка сменена</text>
+<text x="89" y="87" font-size="21" fill="#b6cadb" font-weight="400">через Buffer512</text>
+<g transform="translate(34 147) scale(1.5000)">
+<path d="M3 16 17 2l5 5L8 21l-6 1zM14 5l5 5M3 16l5 5" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="89" y="159" font-size="23" fill="#eff7ff" font-weight="600">Правки из IDE</text>
+<text x="89" y="189" font-size="21" fill="#b6cadb" font-weight="400">или терминала</text>
+<path d="M293 64H345 m-9 -8 9 8-9 8" stroke="#7fe7c5" stroke-width="2.7" fill="none"/>
+<path d="M293 165H345 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<rect x="360" y="29" width="306" height="70" rx="12" fill="#10302e" stroke="#26594f" stroke-width="1.5"/>
+<text x="513" y="73" font-size="24" fill="#7fe7c5" font-weight="700" text-anchor="middle">Автоматически</text>
+<rect x="360" y="130" width="306" height="70" rx="12" fill="#11283b" stroke="#29516b" stroke-width="1.5"/>
+<text x="513" y="159" font-size="20" fill="#b6cadb" font-weight="500" text-anchor="middle">Вызови</text>
+<text x="513" y="185" font-size="22" fill="#78cfff" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">get_changes</text>
+<path d="M666 64h38q16 0 16 16v68q0 17-17 17h-37" stroke="#587388" stroke-width="2.5" fill="none"/>
+<path d="M720 114H757 m-9 -8 9 8-9 8" stroke="#b6cadb" stroke-width="2.7" fill="none"/>
+<g transform="translate(820.5 50.5) scale(2.3750)">
+<path d="M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="849" y="143" font-size="24" fill="#eff7ff" font-weight="600" text-anchor="middle">Индекс</text>
+<text x="849" y="173" font-size="21" fill="#b6cadb" font-weight="500" text-anchor="middle">на Ubuntu</text>
+</g>
+</svg>

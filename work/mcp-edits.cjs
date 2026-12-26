@@ -200,7 +200,7 @@ function createEditGuest(board,options){
       ctx.recovery??=activity.begin('Восстановление сессии MCP');
       set('editing',prefix+'Восстанавливаю связь. Права и настройки сохранены.');
       state.reconnecting=true;
-      // GTK can still own all three outstanding reads. Back off rather than
+      // The clipboard bridge can still own all three outstanding reads. Back off rather than
       // creating more requests or a new grant. Cancellation interrupts the wait.
       await pause(timing.reconnect??1000,undefined,{signal:ctx.signal});
       if(await projectIdentity(ctx.root)!==ctx.rootId)throw Error('Папка проекта изменилась. Выбери её заново.');

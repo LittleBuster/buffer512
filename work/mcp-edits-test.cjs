@@ -350,7 +350,7 @@ for(const [action,mode,git] of [
 
 for(const [operation,after] of [
   ['read','W512 R'],['read','W512 A'],['read','I512 S'],['read','I512 D'],['write','W512 A']
-])test('one delayed GTK '+operation+' reply after '+after+' preserves the signed session',async t=>{
+])test('one delayed clipboard bridge '+operation+' reply after '+after+' preserves the signed session',async t=>{
   const timeout=50;
   let delayed=false,queries=0;
   const f=fixture(t,{
@@ -372,7 +372,7 @@ for(const [operation,after] of [
         }
         if(stale){native.respond(stale);stale=undefined}
         native.respond(reply);
-      },'gtk',timeout);
+      },'linux',timeout);
       return native;
     },
     createIndex:()=>({
@@ -384,7 +384,7 @@ for(const [operation,after] of [
   await f.send('mcpEnableIndex');
   await f.wait('editing');
   assert.deepEqual(JSON.parse(await f.call('project_summary')),{building:true,processed:123});
-  assert.ok(delayed,'the test never reached the specified GTK operation');
+  assert.ok(delayed,'the test never reached the specified clipboard bridge operation');
   assert.equal(queries,1);
   const phase=after.startsWith('W512')?'приём запроса':'отправка ответа';
   const action=operation==='read'?'повтор чтения':'ожидание записи';
@@ -424,7 +424,7 @@ test('Ubuntu restarts the listener with the same grant, Git mode and running ind
   const f=fixture(t,{
     timing:{reconnect:15},
     wrapGuest:board=>({...board,async read(){
-      if(broken)throw transferTimeout('GTK stalled');
+      if(broken)throw transferTimeout('clipboard bridge stalled');
       return board.read();
     }}),
     createIndex:()=>{opened++;return {

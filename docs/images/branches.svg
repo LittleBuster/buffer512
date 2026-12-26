@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" role="img" aria-labelledby="title desc">
+<title id="title">Пример слияния в develop</title>
+<desc id="desc">Две ветки разошлись после общего коммита. У develop один свой коммит, у fix/spi-probe два. Пунктиром показано возможное слияние в develop.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+</defs>
+<rect x="1" y="1" width="958" height="298" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="296" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<text x="41" y="49" font-size="24" fill="#7fe7c5" font-weight="700" font-family="Menlo, Consolas, monospace">develop</text>
+<text x="333" y="48" font-size="20" fill="#b6cadb" font-weight="500" text-anchor="middle">Общий предок</text>
+<path d="M333 58V80" stroke="#587388" stroke-width="1.8" fill="none"/>
+<text x="810" y="49" font-size="21" fill="#ffd08b" font-weight="500" font-family="Menlo, Consolas, monospace">git_merge</text>
+<path d="M48 98H711" stroke="#7fe7c5" stroke-width="5" fill="none"/>
+<path d="M333 98C407 98 390 216 474 216H662" stroke="#78cfff" stroke-width="5" fill="none"/>
+<path d="M710 98H873M662 216C802 216 741 98 873 98" stroke="#ffd08b" stroke-width="3" fill="none" stroke-dasharray="9 10"/>
+<circle cx="64" cy="98" r="14" fill="#0b131e" stroke="#7fe7c5" stroke-width="2"/>
+<circle cx="64" cy="98" r="8" fill="#7fe7c5" stroke="none" stroke-width="2"/>
+<circle cx="196" cy="98" r="14" fill="#0b131e" stroke="#7fe7c5" stroke-width="2"/>
+<circle cx="196" cy="98" r="8" fill="#7fe7c5" stroke="none" stroke-width="2"/>
+<circle cx="333" cy="98" r="14" fill="#0b131e" stroke="#7fe7c5" stroke-width="2"/>
+<circle cx="333" cy="98" r="8" fill="#7fe7c5" stroke="none" stroke-width="2"/>
+<circle cx="614" cy="98" r="14" fill="#0b131e" stroke="#7fe7c5" stroke-width="2"/>
+<circle cx="614" cy="98" r="8" fill="#7fe7c5" stroke="none" stroke-width="2"/>
+<circle cx="482" cy="216" r="14" fill="#0b131e" stroke="#78cfff" stroke-width="2"/>
+<circle cx="482" cy="216" r="8" fill="#78cfff" stroke="none" stroke-width="2"/>
+<circle cx="662" cy="216" r="14" fill="#0b131e" stroke="#78cfff" stroke-width="2"/>
+<circle cx="662" cy="216" r="8" fill="#78cfff" stroke="none" stroke-width="2"/>
+<circle cx="873" cy="98" r="16" fill="#0b131e" stroke="#ffd08b" stroke-width="2"/>
+<circle cx="873" cy="98" r="10" fill="#ffd08b" stroke="none" stroke-width="2"/>
+<text x="614" y="68" font-size="20" fill="#7fe7c5" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">+1</text>
+<text x="572" y="189" font-size="20" fill="#78cfff" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">+2</text>
+<text x="41" y="223" font-size="23" fill="#78cfff" font-weight="700" font-family="Menlo, Consolas, monospace">fix/spi-probe</text>
+<path d="M249 216H424" stroke="#587388" stroke-width="1.5" fill="none" stroke-dasharray="3 7"/>
+<g transform="translate(40 257) scale(1.0833)">
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M7 12H1M17 12h6" stroke="#b6cadb" stroke-width="1.75" fill="none"/>
+</g>
+<text x="78" y="277" font-size="20" fill="#b6cadb" font-weight="500">Коммит</text>
+<path d="M273 270h62" stroke="#ffd08b" stroke-width="2.8" fill="none" stroke-dasharray="8 8"/>
+<text x="354" y="277" font-size="20" fill="#b6cadb" font-weight="500">Возможное слияние после проверки изменений</text>
+</g>
+</svg>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare pinned Linux x86-64 tools for the Ubuntu build, without installing them."""
+"""Prepare pinned Linux x86-64 executables for the Electron AppImage."""
 
 import hashlib
 import os
@@ -27,6 +27,14 @@ FORMAT = (
 )
 
 
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def fetch(path, url, expected):
     subprocess.run([
         "curl", "--disable", "--fail", "--silent", "--show-error", "--location",
@@ -34,11 +42,7 @@ def fetch(path, url, expected):
         "--retry-connrefused", "--connect-timeout", "20", "--max-time", "240",
         "--retry-max-time", "360", "--output", str(path), url,
     ], check=True)
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    if digest.hexdigest() != expected:
+    if sha256(path) != expected:
         raise SystemExit(f"SHA-256 mismatch for {path.name}")
 
 
@@ -66,6 +70,7 @@ def executable(archive, member, output):
 
 
 def prepare(directory):
+    directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         stage = Path(tmp).resolve()
         fetch(stage / "clangd.zip", *CLANGD)
@@ -85,11 +90,19 @@ def prepare(directory):
             f"clang-format {VERSION}\nhttps://pypi.org/project/clang-format/{VERSION}/".encode(),
             copying, license_text,
         ]) + b"\n")
-        for name in ("clangd", "clang-format", "llvm-licenses"):
+        # strip changes the ELF digest. Hash what electron-builder will ship.
+        assets = ("clangd", "clang-format", "llvm-licenses")
+        (stage / "SHA256SUMS").write_text(
+            "".join(f"{sha256(stage / name)}  {name}\n" for name in assets),
+            encoding="ascii",
+        )
+        for name in ("llvm-licenses", "SHA256SUMS"):
+            (stage / name).chmod(0o644)
+        for name in (*assets, "SHA256SUMS"):
             os.replace(stage / name, directory / name)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 scripts/prepare-llvm.py BUILD_DIR")
-    prepare(Path(sys.argv[1]))
+    if len(sys.argv) > 2:
+        raise SystemExit("Usage: python3 scripts/prepare-llvm.py [BUILD_DIR]")
+    prepare(Path(sys.argv[1]) if len(sys.argv) == 2 else Path(__file__).resolve().parents[1] / "outputs/llvm")

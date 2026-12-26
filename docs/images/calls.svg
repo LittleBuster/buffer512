@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="218" viewBox="0 0 960 218" role="img" aria-labelledby="title desc">
+<title id="title">Как прочитать граф вызовов</title>
+<desc id="desc">Условный пример. flash_init вызывает spi_flash_probe, а та вызывает read_id и match_chip. Стрелки идут от вызывающей функции к вызываемой.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+</defs>
+<rect x="1" y="1" width="958" height="216" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="214" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<text x="143" y="46" font-size="21" fill="#78cfff" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">get_callers</text>
+<text x="472" y="46" font-size="21" fill="#7fe7c5" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">get_function</text>
+<text x="823" y="46" font-size="21" fill="#78cfff" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">get_callees</text>
+<rect x="31" y="109" width="225" height="38" rx="10" fill="#0b131e" stroke="#30495f" stroke-width="1.5"/>
+<text x="143.5" y="135" font-size="21" fill="#78cfff" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">flash_init()</text>
+<path d="M268 129H318 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<rect x="331" y="109" width="286" height="38" rx="10" fill="#0b131e" stroke="#30495f" stroke-width="1.5"/>
+<text x="474" y="135" font-size="22" fill="#7fe7c5" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">spi_flash_probe()</text>
+<path d="M617 129H642q17 0 17-17v-6q0-17 17-17h29M659 107v43q0 17 17 17h29" stroke="#78cfff" stroke-width="2.6" fill="none"/>
+<path d="M680 89H705 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<path d="M680 167H705 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<rect x="717" y="70" width="212" height="38" rx="10" fill="#0b131e" stroke="#30495f" stroke-width="1.5"/>
+<text x="823" y="96" font-size="21" fill="#78cfff" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">read_id()</text>
+<rect x="717" y="148" width="212" height="38" rx="10" fill="#0b131e" stroke="#30495f" stroke-width="1.5"/>
+<text x="823" y="174" font-size="21" fill="#78cfff" font-weight="600" text-anchor="middle" font-family="Menlo, Consolas, monospace">match_chip()</text>
+</g>
+</svg>
