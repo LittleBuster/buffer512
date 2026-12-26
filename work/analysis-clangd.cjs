@@ -7,7 +7,7 @@ const {join}=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {spawn}=require('node:child_process');
 const {packaged,bundledTool}=require('./bundled-llvm.cjs');
-const unavailable=packaged?'Встроенный clangd не завершил анализ. Проверь целостность Buffer512 и права запуска в кэше.':
+const unavailable=packaged?'Встроенный clangd не завершил анализ. Проверь целостность AppImage и разрешение на запуск.':
   'Нужен системный clangd с поддержкой LLVM VFS. На Ubuntu установи пакет clangd.';
 async function executable(){
   const embedded=await bundledTool('clangd');

@@ -1,49 +1,340 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="385" viewBox="0 0 1080 385" role="img" aria-labelledby="title desc">
-  <title id="title">От Codex до выбранной папки на Ubuntu</title>
-  <desc id="desc">Codex общается с локальным MCP-сервером через stdio. Buffer512 передаёт команды и ответы через общий буфер SPICE. На Ubuntu приложение проверяет права и работает с проектом.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="title description" xml:lang="ru">
+  <title id="title">Buffer512. Обмен между Codex и проектом на Ubuntu</title>
+  <desc id="description">Codex вызывает локальный MCP-сервер через stdio. Подписанная команда W512 проходит через общий буфер Remote Viewer и SPICE. На Ubuntu Buffer512 проверяет подпись и права на выбранную папку. По обратному каналу результат I512 или статус правки R512 возвращается на macOS или Windows пакетами до 512 байт с учётом заголовка. При потере подтверждения пакет передаётся повторно. Получатель проверяет SHA-256 сообщения.</desc>
   <defs>
-    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#26394c"/></pattern>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#0d1926"/><stop offset=".55" stop-color="#09131f"/><stop offset="1" stop-color="#08111c"/>
+    </linearGradient>
+    <linearGradient id="surface" x2="0" y2="1">
+      <stop stop-color="#18293b"/><stop offset="1" stop-color="#111e2c"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#43596d"/><stop offset="1" stop-color="#253c50"/>
+    </linearGradient>
+    <linearGradient id="local" x2=".95" y2=".6">
+      <stop stop-color="#183739"/><stop offset="1" stop-color="#10252e"/>
+    </linearGradient>
+    <linearGradient id="guest" x2=".95" y2=".6">
+      <stop stop-color="#15304a"/><stop offset="1" stop-color="#102437"/>
+    </linearGradient>
+    <linearGradient id="aqua" x2=".8" y2="1">
+      <stop stop-color="#c1ffe7"/><stop offset=".48" stop-color="#76f3cb"/><stop offset="1" stop-color="#36c8ad"/>
+    </linearGradient>
+    <linearGradient id="sky" x2=".8" y2="1">
+      <stop stop-color="#c2eeff"/><stop offset=".55" stop-color="#75d4ff"/><stop offset="1" stop-color="#408deb"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="1" y2=".25">
+      <stop stop-color="#41caa9"/><stop offset=".32" stop-color="#aeffea"/><stop offset=".58" stop-color="#9ad6ee"/><stop offset="1" stop-color="#5284cd"/>
+    </linearGradient>
+    <linearGradient id="alloy" x2=".6" y2="1">
+      <stop stop-color="#65899f"/><stop offset=".37" stop-color="#3a526a"/><stop offset="1" stop-color="#182e45"/>
+    </linearGradient>
+    <linearGradient id="metal" x2=".8" y2=".34">
+      <stop stop-color="#1b3645"/><stop offset=".32" stop-color="#4f6b7b"/><stop offset=".7" stop-color="#30495d"/><stop offset="1" stop-color="#557490"/>
+    </linearGradient>
+    <linearGradient id="laptopBase">
+      <stop stop-color="#467b80"/><stop offset=".03" stop-color="#264655"/><stop offset=".46" stop-color="#1b3341"/>
+      <stop offset=".49" stop-color="#7596a9"/><stop offset=".55" stop-color="#3c596a"/><stop offset="1" stop-color="#243d55"/>
+    </linearGradient>
+    <linearGradient id="screen" x2="1" y2="1">
+      <stop stop-color="#123137"/><stop offset=".55" stop-color="#0d1b28"/><stop offset="1" stop-color="#07111c"/>
+    </linearGradient>
+    <linearGradient id="rack" x2=".08" y2="1">
+      <stop stop-color="#30475d"/><stop offset=".12" stop-color="#1c324b"/><stop offset="1" stop-color="#0c1a2e"/>
+    </linearGradient>
+    <linearGradient id="side" x2=".9" y2=".23">
+      <stop stop-color="#304969"/><stop offset="1" stop-color="#0c1b2c"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".84" y2="1">
+      <stop stop-color="#487686"/><stop offset=".24" stop-color="#244453"/><stop offset=".65" stop-color="#132f40"/><stop offset="1" stop-color="#1a4160"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".7" y2="1">
+      <stop stop-color="#c4ffe7"/><stop offset=".4" stop-color="#68dfcf"/><stop offset="1" stop-color="#58b9ec"/>
+    </linearGradient>
+    <linearGradient id="packetLabel" x2="0" y2="1">
+      <stop stop-color="#163e60"/><stop offset="1" stop-color="#102d4b"/>
+    </linearGradient>
+    <linearGradient id="fade">
+      <stop stop-color="white" stop-opacity="0"/><stop offset=".17" stop-color="white"/><stop offset=".83" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="aurora">
+      <stop stop-color="#21e7bb" stop-opacity=".29"/><stop offset="1" stop-color="#1ac9ab" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blueGlow">
+      <stop stop-color="#39a8ff" stop-opacity=".36"/><stop offset="1" stop-color="#2385ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#020810" stop-opacity=".93"/><stop offset=".6" stop-color="#01070f" stop-opacity=".55"/><stop offset="1" stop-color="#020610" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="88" height="44" patternUnits="userSpaceOnUse">
+      <path d="M0 0L88 44M88 0L0 44" fill="none" stroke="#709ab6" stroke-opacity=".14" stroke-width="1"/>
+      <circle cx="44" cy="22" r="1.7" fill="#6991b3" opacity=".37"/>
+    </pattern>
+    <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="13" cy="13" r="1.35" fill="#87a6c0" opacity=".15"/>
+    </pattern>
+    <linearGradient id="gridFade" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".09"/><stop offset=".55" stop-color="white" stop-opacity=".76"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="floor"><rect x="2" y="2" width="1596" height="300" fill="url(#gridFade)"/></mask>
+    <clipPath id="frame"><rect x="1" y="1" width="1598" height="898" rx="33"/></clipPath>
+
+    <!-- Local workstation -->
+    <g id="keyrow" fill="#0c1c2a" stroke="#537085" stroke-width=".75">
+      <rect width="15" height="9" rx="2"/><rect x="17" width="15" height="9" rx="2"/>
+      <rect x="34" width="15" height="9" rx="2"/><rect x="51" width="15" height="9" rx="2"/>
+      <rect x="68" width="15" height="9" rx="2"/><rect x="85" width="15" height="9" rx="2"/>
+      <rect x="102" width="15" height="9" rx="2"/><rect x="119" width="15" height="9" rx="2"/>
+      <rect x="136" width="15" height="9" rx="2"/><rect x="153" width="15" height="9" rx="2"/>
+      <rect x="170" width="15" height="9" rx="2"/><rect x="187" width="15" height="9" rx="2"/>
+    </g>
+    <g id="laptop" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cx="176" cy="208" rx="206" ry="40" fill="url(#shadow)"/>
+      <ellipse cx="92" cy="198" rx="139" ry="40" fill="url(#aurora)"/>
+      <path d="M42 163L242 121L374 175V184Q374 188 365 191L184 235Q173 238 162 234L46 184Q39 181 39 175V167Z" fill="url(#laptopBase)" stroke="#486c7e" stroke-width="1.5"/>
+      <path d="M42 163L243 122L370 171Q379 175 369 179L183 225Q172 228 162 224L43 173Q34 169 42 163Z" fill="url(#metal)" stroke="url(#rim)" stroke-width="2"/>
+      <path d="M52 181l16 7m7 3 12 5" stroke="#071a24" stroke-width="4"/>
+      <path d="M241 212l45-11" stroke="#162b40" stroke-width="4"/>
+      <g transform="matrix(.86 -.189 1.14 .463 64 167)">
+        <rect x="-5" y="-3" width="215" height="59" rx="6" fill="#0b1824" stroke="#7ea2ae" stroke-width="1.2"/>
+        <use xlink:href="#keyrow"/><use xlink:href="#keyrow" x="1" y="11"/>
+        <use xlink:href="#keyrow" x="3" y="22"/><use xlink:href="#keyrow" x="1" y="33"/>
+        <use xlink:href="#keyrow" y="44"/><rect x="51" y="44" width="83" height="9" rx="2" fill="#0c1c2a" stroke="#537085"/>
+        <rect x="57" y="61" width="92" height="26" rx="3" fill="#233e52" fill-opacity=".72" stroke="#85a4b7" stroke-width="1.25"/>
+      </g>
+      <path d="M36 172L7 65Q5 52 16 48L211 7Q222 5 228 13L248 126L48 172Q42 174 36 172Z" fill="url(#rim)"/>
+      <g transform="matrix(.968 -.204 .192 .943 11 52)">
+        <rect width="222" height="128" rx="9" fill="#06101b" stroke="#83afba" stroke-width="2"/>
+        <rect x="8" y="8" width="206" height="111" rx="4" fill="url(#screen)" stroke="#243e4d"/>
+        <circle cx="111" cy="4" r="1.6" fill="#405767"/>
+        <path d="M8 26H214M42 27V118" stroke="#355565" stroke-width="1"/>
+        <circle cx="18" cy="17" r="2.6" fill="#ff9a86"/><circle cx="28" cy="17" r="2.6" fill="#f3d183"/><circle cx="38" cy="17" r="2.6" fill="#79e8be"/>
+        <path d="M18 42l6 5-6 5m10 0h6" fill="none" stroke="#7cf1c9" stroke-width="3"/>
+        <path d="M54 41h33m-16 13h41m-24 13h13m-13 13h59m-76 13h27m-44 12h16" stroke="#70edc7" stroke-width="5"/>
+        <path d="M98 41h51m-27 13h27m-36 13h42m4 13h20m-70 13h24" stroke="#69c3fc" stroke-width="5"/>
+        <path d="M159 41h24m-23 13h34m-28 13h13m-34 26h29" stroke="#d6e8f4" stroke-width="5"/>
+        <path d="M9 10L145 9L46 119H9Z" fill="#d1ffef" opacity=".034"/>
+        <path d="M36 125H186" stroke="#405966" stroke-width="3"/>
+      </g>
+    </g>
+
+    <!-- Three server bays and the selected project folder -->
+    <g id="bay" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M4 35L114 3Q121 1 131 3L269 32Q276 34 276 40V73Q276 80 269 82L166 116Q158 118 150 116L8 85Q1 83 1 76V42Q1 37 4 35Z" fill="url(#side)" stroke="#36526e" stroke-width="2"/>
+      <path d="M2 42L158 73V116L7 84Q2 83 2 76Z" fill="url(#rack)" stroke="#385777" stroke-width="1.4"/>
+      <path d="M5 36L113 2Q121 0 130 2L270 31Q282 34 270 39L167 72Q158 75 150 73L7 43Q-3 40 5 36Z" fill="url(#alloy)" stroke="#7b9cbf" stroke-width="1.6"/>
+      <path d="M8 44L148 74Q157 76 166 73L270 40" fill="none" stroke="#95d5fb" stroke-width="2" opacity=".78"/>
+      <g transform="matrix(1 .211 0 1 10 54)">
+        <rect width="138" height="21" rx="5" fill="#071624" stroke="#314d69" stroke-width="1.6"/>
+        <circle cx="12" cy="10" r="3.6" fill="#60ffcb"/><circle cx="25" cy="10" r="3.6" fill="#66ccff"/>
+        <path d="M47 6v9m8-9v9m8-9v9m8-9v9m8-9v9m8-9v9m8-9v9m8-9v9m8-9v9m8-9v9m8-9v9" stroke="#2d475f" stroke-width="3"/>
+      </g>
+      <path d="M177 86l74-24m-74 31 74-24" stroke="#091c30" stroke-width="3.5"/>
+      <path d="M164 109l103-33" stroke="#449cde" stroke-width="1.5"/>
+    </g>
+    <g id="server" stroke-linejoin="round">
+      <ellipse cx="144" cy="213" rx="196" ry="38" fill="url(#shadow)"/>
+      <ellipse cx="173" cy="207" rx="147" ry="34" fill="url(#blueGlow)"/>
+      <use xlink:href="#bay" y="107"/><use xlink:href="#bay" y="56"/><use xlink:href="#bay" y="5"/>
+      <path d="M33 44L122 16L243 41L156 69Z" fill="#1e3852" fill-opacity=".35" stroke="#9fc6ec" stroke-opacity=".4"/>
+      <g transform="matrix(.97 -.3 0 1 185 144)">
+        <rect x="-8" y="3" width="113" height="80" rx="10" fill="#07152a" opacity=".6"/>
+        <path d="M0 62V8Q0 0 8 0H41L54 13H101Q109 13 109 22V72H7Q0 72 0 62Z" fill="#2a89c4" stroke="#96e2ff" stroke-width="2.5"/>
+        <path d="M8 22H101V60H8Z" fill="#e1faff"/>
+        <path d="M1 71L9 35Q10 30 17 30H114Q121 30 119 37L111 73Q110 80 102 80H9Q0 80 1 71Z" fill="url(#sky)" stroke="#a9eaff" stroke-width="2"/>
+        <path d="M46 47l-9 8 7 8m30-16 7 8-10 8M64 44L54 66" fill="none" stroke="#12446c" stroke-width="4" stroke-linecap="round"/>
+      </g>
+    </g>
+
+    <!-- Clipboard and data blocks -->
+    <g id="clipboard" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="0" cy="208" rx="162" ry="36" fill="url(#shadow)"/>
+      <ellipse cx="0" cy="197" rx="148" ry="40" fill="url(#aurora)"/>
+      <path d="M-131 168L-5 137Q0 135 5 137L131 168Q139 171 131 174L5 207Q0 209-5 207L-131 174Q-139 171-131 168Z" fill="#132f3f" stroke="#347987" stroke-width="2"/>
+      <path d="M-98 171L0 145L98 171L0 197Z" fill="none" stroke="#73ebd2" stroke-width="2"/>
+      <rect x="-67" y="24" width="146" height="160" rx="20" fill="#153045" stroke="#538caa" stroke-width="2"/>
+      <rect x="-75" y="17" width="146" height="161" rx="19" fill="url(#glass)" stroke="url(#rim)" stroke-width="3"/>
+      <rect x="-59" y="33" width="114" height="129" rx="9" fill="#061a2a" stroke="#739ca8" stroke-opacity=".6" stroke-width="1.5"/>
+      <rect x="-52" y="39" width="100" height="115" rx="6" fill="url(#paper)"/>
+      <path d="M-34 74H28M-34 88H11M-34 102H24" stroke="#1b6171" stroke-width="6.5"/>
+      <path d="M-32 121H26l-8-8M27 136H-31l8 8" stroke="#125069" stroke-width="5.5" fill="none"/>
+      <rect x="-38" y="18" width="72" height="35" rx="10" fill="#0c2533"/>
+      <path d="M-32 43V25Q-32 18-25 18H-17A15 15 0 0 1 13 18H21Q28 18 28 25V43Z" fill="url(#aqua)" stroke="#bef8e4" stroke-width="2"/>
+      <circle cx="-2" cy="17" r="6" fill="#1c5059"/>
+    </g>
+    <g id="jade" stroke="#96ffe1" stroke-width="1.5" stroke-linejoin="round">
+      <ellipse rx="48" ry="40" stroke="none" fill="url(#aurora)"/>
+      <path d="M0-19L19-10V10L0 19L-19 10V-10Z" fill="#178676"/>
+      <path d="M0 0L19-10V10L0 19Z" fill="#27be9f"/><path d="M0-19L19-10L0 0L-19-10Z" fill="url(#aqua)"/>
+      <path d="M-14-4V7L-8 10" stroke-opacity=".58" fill="none"/>
+    </g>
+    <g id="ice" stroke="#a1e2ff" stroke-width="1.5" stroke-linejoin="round">
+      <ellipse rx="48" ry="40" stroke="none" fill="url(#blueGlow)"/>
+      <path d="M0-19L19-10V10L0 19L-19 10V-10Z" fill="#1a5798"/>
+      <path d="M0 0L-19-10V10L0 19Z" fill="#288acf"/><path d="M0-19L19-10L0 0L-19-10Z" fill="url(#sky)"/>
+      <path d="M14-4V7L8 10" stroke-opacity=".6" fill="none"/>
+    </g>
+    <g id="trace" fill="none" stroke="currentColor" stroke-linejoin="round">
+      <path d="M0 98H66L100 64H175L198 41H254L296 83H369" opacity=".16" stroke-width="2"/>
+      <path d="M0 132H64L88 108H248L274 134H355" opacity=".38" stroke-width="2"/>
+      <path d="M0 150H78L94 134H183L215 166H329" opacity=".22" stroke-width="2"/>
+      <path d="M96 161H164L194 191H258" opacity=".13" stroke-width="2"/>
+      <g fill="currentColor" stroke="none" opacity=".62">
+        <circle cx="175" cy="64" r="4"/><circle cx="274" cy="134" r="4"/><circle cx="96" cy="161" r="4"/>
+        <circle cx="258" cy="191" r="4"/><circle cx="183" cy="134" r="4"/>
+      </g>
+    </g>
+    <g id="link" fill="none" stroke="#95acbe" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 0V55M-9 10L0 0 9 10M-9 45L0 55 9 45"/>
+    </g>
+    <g id="next" fill="none" stroke="#587187" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 0H34L24-10M34 0L24 10"/>
+    </g>
+    <path id="out" d="M478 550H500Q512 550 520 539L548 501Q556 490 570 490H1030Q1044 490 1052 501L1080 539Q1088 550 1100 550H1116"/>
+    <path id="back" d="M1122 639H484"/>
   </defs>
-  <rect x="1" y="1" width="1078" height="383" rx="24" fill="#0b131e" stroke="#223547" stroke-width="1.5"/>
-  <rect x="2" y="2" width="1076" height="381" rx="24" fill="url(#grid)" stroke="none" stroke-width="1.5"/>
-  <g font-family="Arial, Helvetica, sans-serif">
-  <rect x="24" y="23" width="333" height="339" rx="20" fill="#111e2a" stroke="#304357" stroke-width="1.5"/>
-  <g transform="translate(50 45) scale(1.3333333333333333)">  <path d="M4 16V4a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v12 M3 16h18l2 4H1z M10 18h4" stroke="#7ce8c2" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-  <text x="97" y="70" font-size="26" fill="#eff5fa" font-weight="700" text-anchor="start">macOS / Windows</text>
-  <rect x="48" y="98" width="285" height="87" rx="15" fill="#182a39" stroke="#304858" stroke-width="1.5"/>
-  <g transform="translate(66 126) scale(1.2916666666666667)">  <path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M7 8l4 4-4 4m6 0h4" stroke="#7ce8c2" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-  <text x="114" y="133" font-size="24" fill="#eff5fa" font-weight="700" text-anchor="start">Codex</text>
-  <text x="114" y="161" font-size="19" fill="#adc0d0" font-weight="400" text-anchor="start">MCP-клиент</text>
-  <rect x="48" y="250" width="285" height="87" rx="15" fill="#182a39" stroke="#304858" stroke-width="1.5"/>
-  <g transform="translate(66 278) scale(1.2916666666666667)">  <path d="M3 7h18l-5-5 M21 7l-5 5 M21 17H3l5-5M3 17l5 5" stroke="#7ce8c2" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-  <text x="114" y="285" font-size="24" fill="#eff5fa" font-weight="700" text-anchor="start">Buffer512</text>
-  <text x="114" y="313" font-size="19" fill="#adc0d0" font-weight="400" text-anchor="start">MCP-сервер</text>
-  <path d="M190 193v48m-6-42l6-6 6 6m-12 36l6 6 6-6" stroke="#adc0d0" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="207" y="224" font-size="18" fill="#adc0d0" font-weight="400" text-anchor="start" font-family="Menlo, Consolas, monospace">stdio</text>
-  <rect x="723" y="23" width="333" height="339" rx="20" fill="#111e2a" stroke="#304357" stroke-width="1.5"/>
-  <g transform="translate(749 45) scale(1.3333333333333333)">  <path d="M3 3h18v7H3z M3 14h18v7H3z M7 6.5h.2M7 17.5h.2 M14 6.5h3M14 17.5h3" stroke="#76cdf7" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-  <text x="796" y="70" font-size="26" fill="#eff5fa" font-weight="700" text-anchor="start">Ubuntu</text>
-  <rect x="747" y="98" width="285" height="87" rx="15" fill="#182a39" stroke="#304858" stroke-width="1.5"/>
-  <g transform="translate(765 126) scale(1.2916666666666667)">  <path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z M2 10h20" stroke="#76cdf7" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-  <text x="813" y="133" font-size="24" fill="#eff5fa" font-weight="700" text-anchor="start">Проект</text>
-  <text x="813" y="161" font-size="19" fill="#adc0d0" font-weight="400" text-anchor="start">Код, индекс, Git</text>
-  <rect x="747" y="250" width="285" height="87" rx="15" fill="#182a39" stroke="#304858" stroke-width="1.5"/>
-  <g transform="translate(765 278) scale(1.2916666666666667)">  <path d="M3 7h18l-5-5 M21 7l-5 5 M21 17H3l5-5M3 17l5 5" stroke="#76cdf7" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-  <text x="813" y="285" font-size="24" fill="#eff5fa" font-weight="700" text-anchor="start">Buffer512</text>
-  <text x="813" y="313" font-size="19" fill="#adc0d0" font-weight="400" text-anchor="start">Проверка прав</text>
-  <path d="M889 193v48m-6-42l6-6 6 6m-12 36l6 6 6-6" stroke="#adc0d0" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="906" y="224" font-size="18" fill="#adc0d0" font-weight="400" text-anchor="start">локально</text>
-  <rect x="507" y="43" width="66" height="66" rx="18" fill="#173332" stroke="#26564c" stroke-width="1.5"/>
-  <g transform="translate(521 57) scale(1.5833333333333333)">  <path d="M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3 M9 2h6v4H9z M8 11h8 M8 15h5" stroke="#7ce8c2" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-  <text x="540" y="148" font-size="28" fill="#eff5fa" font-weight="700" text-anchor="middle">Общий буфер</text>
-  <text x="540" y="178" font-size="20" fill="#adc0d0" font-weight="400" text-anchor="middle">Remote Viewer · SPICE</text>
-  <text x="540" y="242" font-size="21" fill="#7ce8c2" font-weight="700" text-anchor="middle">Команда MCP</text>
-  <path d="M349 264H731" stroke="#7ce8c2" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M721 257L731 264l-10 7" stroke="#7ce8c2" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="349" cy="264" r="5" fill="#7ce8c2"/>
-  <path d="M731 303H349" stroke="#76cdf7" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M359 296L349 303l10 7" stroke="#76cdf7" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="731" cy="303" r="5" fill="#76cdf7"/>
-  <text x="540" y="339" font-size="21" fill="#76cdf7" font-weight="700" text-anchor="middle">Результат</text>
+
+  <g clip-path="url(#frame)">
+    <rect width="1600" height="900" fill="url(#night)"/>
+    <rect width="1600" height="740" fill="url(#dots)"/>
+    <rect width="1600" height="300" fill="url(#grid)" mask="url(#floor)"/>
+    <ellipse cx="217" cy="140" rx="474" ry="312" fill="url(#aurora)" opacity=".51"/>
+    <ellipse cx="822" cy="145" rx="339" ry="207" fill="url(#aurora)" opacity=".42"/>
+    <ellipse cx="1356" cy="139" rx="479" ry="307" fill="url(#blueGlow)" opacity=".64"/>
+    <use xlink:href="#trace" color="#69debc" transform="translate(359 20)"/>
+    <use xlink:href="#trace" color="#6ebdfc" transform="translate(1241 20) scale(-1 1)"/>
+    <use xlink:href="#jade" transform="translate(492 128) scale(.67)"/>
+    <use xlink:href="#jade" transform="translate(549 128) scale(.9)"/>
+    <use xlink:href="#jade" transform="translate(613 128) scale(1.13)"/>
+    <use xlink:href="#ice" transform="translate(1108 128) scale(.67)"/>
+    <use xlink:href="#ice" transform="translate(1051 128) scale(.9)"/>
+    <use xlink:href="#ice" transform="translate(987 128) scale(1.13)"/>
+    <use xlink:href="#laptop" transform="translate(81 17) scale(.96)"/>
+    <use xlink:href="#server" transform="translate(1191 18) scale(1.02)"/>
+    <use xlink:href="#clipboard" transform="translate(800 31)"/>
+
+    <g font-family="Helvetica Neue, Arial, sans-serif" fill="#f2f8ff">
+      <g font-size="39" font-weight="700" text-anchor="middle" letter-spacing="-.8">
+        <text x="257" y="291">macOS / Windows</text>
+        <text x="800" y="291">Общий буфер обмена</text>
+        <text x="1343" y="291">Ubuntu</text>
+      </g>
+      <text x="800" y="336" fill="#b3c9da" text-anchor="middle" font-size="28">Remote Viewer · SPICE</text>
+
+      <!-- Local links inside the two machines -->
+      <g stroke="url(#edge)" stroke-width="2" fill="url(#surface)">
+        <rect x="42" y="327" width="430" height="108" rx="20"/>
+        <rect x="1128" y="327" width="430" height="108" rx="20"/>
+      </g>
+      <g fill="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+        <g transform="translate(75 354)" stroke="#7eeccb">
+          <rect y="3" width="61" height="50" rx="9" fill="#152f36"/>
+          <path d="M13 18l11 10-11 10M32 38H46"/>
+        </g>
+        <g transform="translate(1160 354)" stroke="#7cd4ff">
+          <path d="M0 46V10Q0 4 6 4H23L32 13H55Q61 13 61 19V46Q61 52 55 52H6Q0 52 0 46ZM1 23H60" fill="#122d43"/>
+        </g>
+      </g>
+      <g font-size="34" font-weight="700">
+        <text x="162" y="375">Codex</text>
+        <text x="1247" y="375">Проект</text>
+      </g>
+      <g font-size="27" fill="#b8cbdc">
+        <text x="162" y="410">MCP-клиент</text>
+        <text x="1247" y="410">Код, индекс и Git</text>
+      </g>
+      <use xlink:href="#link" x="202" y="446"/>
+      <use xlink:href="#link" x="1265" y="446"/>
+      <g font-size="25" fill="#afc7d8">
+        <text x="227" y="482" font-family="Menlo, Consolas, monospace">stdio</text>
+        <text x="1291" y="482">локально</text>
+      </g>
+
+      <!-- Local server and Ubuntu agent -->
+      <rect x="42" y="512" width="430" height="179" rx="20" fill="url(#local)" stroke="#377566" stroke-width="2.2"/>
+      <rect x="1128" y="512" width="430" height="179" rx="20" fill="url(#guest)" stroke="#345f86" stroke-width="2.2"/>
+      <g fill="none" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M73 557H132L118 543M132 577H73L87 591" stroke="#7ff2cc"/>
+        <path d="M1191 538Q1205 547 1220 548V565Q1220 587 1191 597Q1162 587 1162 565V548Q1177 547 1191 538ZM1179 564L1188 573L1205 556" stroke="#7fd6ff"/>
+      </g>
+      <g font-size="35" font-weight="700">
+        <text x="162" y="563">Buffer<tspan fill="#7af0c9">512</tspan></text>
+        <text x="1247" y="563">Buffer<tspan fill="#7ad5ff">512</tspan></text>
+      </g>
+      <g font-size="27" fill="#c3d6e5">
+        <text x="162" y="598">MCP-сервер</text>
+        <text x="1247" y="598">Агент проекта</text>
+      </g>
+      <path d="M70 618H445" stroke="#376057" stroke-width="1.5"/>
+      <path d="M1155 618H1530" stroke="#31516d" stroke-width="1.5"/>
+      <g font-size="26" text-anchor="middle">
+        <text x="257" y="663" fill="#a9edd9">Подпись запроса Ed25519</text>
+        <text x="1343" y="663" fill="#afdfff">Проверка подписи и прав</text>
+      </g>
+
+      <!-- Outgoing command and return channel -->
+      <g font-size="32" fill="#7ff1c9" font-weight="700">
+        <text x="735" y="438" text-anchor="middle">Команда MCP</text>
+        <rect x="866" y="403" width="112" height="46" rx="12" fill="#11322f" stroke="#2d675a" stroke-width="1.5"/>
+        <text x="922" y="435" font-size="25" text-anchor="middle" font-family="Menlo, Consolas, monospace">W512</text>
+      </g>
+      <g fill="none" stroke="#66ebbf" stroke-linejoin="round" stroke-linecap="round">
+        <use xlink:href="#out" opacity=".044" stroke-width="24"/><use xlink:href="#out" opacity=".11" stroke-width="12"/>
+        <use xlink:href="#out" stroke-width="4.5"/>
+        <path d="M1100 537L1119 550L1100 563" stroke-width="5.5"/>
+        <circle cx="473" cy="550" r="12" fill="#0b2627" stroke-width="2"/><circle cx="473" cy="550" r="6" fill="#8effdb" stroke="none"/>
+      </g>
+      <use xlink:href="#jade" transform="translate(732 490) scale(.86)"/>
+      <use xlink:href="#jade" transform="translate(800 490) scale(.98)"/>
+      <use xlink:href="#jade" transform="translate(868 490) scale(1.1)"/>
+      <g fill="#80d7ff" font-weight="700" text-anchor="middle">
+        <text x="688" y="581" font-size="32">Результат</text>
+        <rect x="789" y="546" width="211" height="46" rx="12" fill="#102b43" stroke="#28547b" stroke-width="1.5"/>
+        <text x="895" y="578" font-size="25" font-family="Menlo, Consolas, monospace">I512 / R512</text>
+      </g>
+      <g fill="none" stroke="#67caff" stroke-linecap="round" stroke-linejoin="round">
+        <use xlink:href="#back" opacity=".055" stroke-width="26"/><use xlink:href="#back" opacity=".12" stroke-width="13"/>
+        <use xlink:href="#back" stroke-width="4.5"/>
+        <path d="M500 626L481 639L500 652" stroke-width="5.5"/>
+        <circle cx="1127" cy="639" r="12" fill="#0c253b" stroke-width="2"/><circle cx="1127" cy="639" r="6" fill="#89dfff" stroke="none"/>
+      </g>
+      <use xlink:href="#ice" transform="translate(551 639) scale(1.04)"/>
+      <use xlink:href="#ice" transform="translate(620 639) scale(.92)"/>
+      <use xlink:href="#ice" transform="translate(686 639) scale(.8)"/>
+      <rect x="734" y="606" width="348" height="66" rx="19" fill="url(#packetLabel)" stroke="#65c6ff" stroke-width="2.5"/>
+      <text x="908" y="650" font-size="29" font-weight="700" text-anchor="middle" fill="#e1f4ff">пакет до <tspan fill="#8bddff" font-size="35">512 байт</tspan></text>
+
+      <!-- Packet lifecycle -->
+      <path d="M42 738H1558" stroke="#2d465b" stroke-width="2"/>
+      <g fill="none" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">
+        <g transform="translate(52 788)" stroke="#7deac6">
+          <path d="M0 0L19 19M19 3V19H3M55 0L36 19M36 3V19H52M0 55L19 36M19 52V36H3M55 55L36 36M36 52V36H52"/>
+        </g>
+        <g transform="translate(446 788)" stroke="#7de2d4">
+          <rect width="23" height="23" rx="4"/><rect x="33" width="23" height="23" rx="4"/>
+          <rect y="33" width="23" height="23" rx="4"/><rect x="33" y="33" width="23" height="23" rx="4"/>
+        </g>
+        <g transform="translate(833 788)" stroke="#7bdaee">
+          <path d="M2 25A26 26 0 0 1 49 12M49 1V14H36M54 31A26 26 0 0 1 7 44M7 55V42H20M18 27L26 35L40 21"/>
+        </g>
+        <g transform="translate(1234 786)" stroke="#7fcfff">
+          <path d="M28 0L54 11V31L28 45L2 31V11ZM2 11L28 24L54 11M28 24V45M2 43L28 57L54 43"/>
+        </g>
+      </g>
+      <g font-size="30" font-weight="700">
+        <text x="132" y="810">Сжатие</text>
+        <text x="526" y="810">Разбиение</text>
+        <text x="913" y="810">Доставка</text>
+        <text x="1314" y="810">Сборка</text>
+      </g>
+      <g font-size="24" fill="#b5cada">
+        <text x="132" y="849">DEFLATE</text>
+        <text x="526" y="849">Номера пакетов</text>
+        <text x="913" y="849">ACK или повтор</text>
+        <text x="1314" y="849">Сверка SHA-256</text>
+      </g>
+      <use xlink:href="#next" x="350" y="816"/><use xlink:href="#next" x="746" y="816"/><use xlink:href="#next" x="1147" y="816"/>
+    </g>
   </g>
+  <rect x="1" y="1" width="1598" height="898" rx="33" stroke="#2a3e50" fill="none" stroke-width="2"/>
 </svg>

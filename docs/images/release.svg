@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="288" viewBox="0 0 960 288" role="img" aria-labelledby="title desc">
+<title id="title">Сборка и выпуск через GitHub Actions</title>
+<desc id="desc">Один процесс собирает две версии для Mac, установщик Windows и Linux AppImage. Для запроса на слияние выполняются проверки. Публикация возможна после слияния в main или отправки тега версии.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+<linearGradient id="glass" x2="0" y2="1">
+<stop stop-color="#1b3145"/>
+<stop offset="1" stop-color="#101e2d"/>
+</linearGradient>
+</defs>
+<rect x="1" y="1" width="958" height="286" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="284" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(41 38) scale(1.3333)">
+<path d="M5 8v8m0-4h7q6 0 6-5M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="87" y="62" font-size="23" fill="#eff7ff" font-weight="600">GitHub Actions</text>
+<text x="34" y="112" font-size="21" fill="#7fe7c5" font-weight="500" font-family="Menlo, Consolas, monospace">build.yml</text>
+<text x="34" y="162" font-size="22" fill="#eff7ff" font-weight="500">Проверки PR</text>
+<text x="34" y="193" font-size="22" fill="#eff7ff" font-weight="500">и сборка</text>
+<path d="M241 121H266M266 121V61q0-13 13-13h55M266 121h68M266 121v60q0 13 13 13h55" stroke="#587388" stroke-width="2.4" fill="none"/>
+<path d="M296 48H335 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<path d="M296 121H335 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<path d="M296 194H335 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<rect x="348" y="15" width="336" height="213" rx="14" fill="url(#glass)" stroke="#30495f" stroke-width="1.5"/>
+<g transform="translate(368 34) scale(1.1667)">
+<path d="M4 16V5q0-2 2-2h12q2 0 2 2v11zM4 16l-3 4h22l-3-4M10 18h4" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="414" y="56" font-size="22" fill="#eff7ff" font-weight="600">macOS</text>
+<text x="658" y="56" font-size="20" fill="#78cfff" font-weight="600" text-anchor="end">2 × DMG</text>
+<path d="M368 84h296" stroke="#30495f" stroke-width="1.5" fill="none"/>
+<g transform="translate(368 107) scale(1.1667)">
+<path d="M2 5l8-1v7H2zM13 3.5l9-1.3V11h-9zM2 14h8v6l-8-1zM13 14h9v8l-9-1.5z" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="414" y="129" font-size="22" fill="#eff7ff" font-weight="600">Windows</text>
+<text x="658" y="129" font-size="20" fill="#78cfff" font-weight="600" text-anchor="end">EXE</text>
+<path d="M368 157h296" stroke="#30495f" stroke-width="1.5" fill="none"/>
+<g transform="translate(368 180) scale(1.1667)">
+<path d="M2 3h20v7H2zM2 14h20v7H2zM6 6.5h.3M6 17.5h.3M12 6.5h6M12 17.5h6" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="414" y="202" font-size="22" fill="#eff7ff" font-weight="600">Linux</text>
+<text x="658" y="202" font-size="20" fill="#78cfff" font-weight="600" text-anchor="end">AppImage</text>
+<path d="M701 121H755 m-9 -8 9 8-9 8" stroke="#7fe7c5" stroke-width="2.7" fill="none"/>
+<g transform="translate(825.5 39.5) scale(2.1250)">
+<path d="M2 7 12 2 22 7 12 12 2 7v10l10 5 10-5V7M12 12v10M7 4.5l10 5v4" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="851" y="133" font-size="24" fill="#7fe7c5" font-weight="600" text-anchor="middle">Выпуск</text>
+<text x="851" y="168" font-size="21" fill="#eff7ff" font-weight="600" text-anchor="middle">4 пакета</text>
+<text x="851" y="199" font-size="20" fill="#b6cadb" font-weight="500" text-anchor="middle">+ SHA-256</text>
+<path d="M30 239h900" stroke="#30495f" stroke-width="1.5" fill="none"/>
+<g transform="translate(38.5 251.5) scale(0.9583)">
+<path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3 3 7-7" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="74" y="270" font-size="20" fill="#b6cadb" font-weight="500">Публикация после проверок при слиянии в main или отправке тега версии</text>
+</g>
+</svg>

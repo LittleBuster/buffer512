@@ -1,25 +1,50 @@
 #!/usr/bin/env bash
-# Check the actual single-file distribution with an isolated home and no PATH tools.
+# Test the published AppImage without requiring FUSE or system LLVM.
+# The build runner exercises the GUI. Linux compatibility containers can
+# test the packaged Electron runtime and C/C++ pipeline without a display.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-home=$(mktemp -d)
-trap 'rm -rf -- "$home"' EXIT
-exe="$PWD/outputs/Clip512-ubuntu-x86_64"
-chmod +x "$exe"
-ldd "$exe" > "$home/links"
-if grep -Ei 'not found|libnode|libwebkit|libpython|libfuse|libjson-c' "$home/links"; then exit 1; fi
-[[ $("$exe" --version) == "$(<VERSION)" ]]
-"$exe" --license > "$home/license"
-grep -q 'Node.js v24' "$home/license"
-grep -q 'LLVM (clangd and clang-format)' "$home/license"
-timeout 90s env -i HOME="$home" PATH=/nonexistent LANG=C.UTF-8 "$exe" --self-test | tee "$home/results"
-grep -Fxq 'Embedded clangd + clang-format 23.1.0 OK' "$home/results"
-# A truncated bundle must fail even on runners with LLVM preinstalled.
-head -c -1 "$exe" > "$home/truncated"
-chmod 700 "$home/truncated"
-if timeout 60s env -i HOME="$home" PATH=/nonexistent LANG=C.UTF-8 "$home/truncated" --self-test > "$home/bad-result" 2>&1; then
-    echo "Damaged LLVM bundle passed self-test" >&2
-    exit 1
+if [[ $# -gt 1 || ( $# -eq 1 && ${1:-} != --runtime-only ) ]]; then
+    echo 'Usage: scripts/test-binary.sh [--runtime-only]' >&2
+    exit 2
 fi
-grep -Fq 'Не удалось распаковать встроенный clangd' "$home/bad-result" || { cat "$home/bad-result"; exit 1; }
-test -z "$(find "$home" -name 'buffer512-*' -print -quit)"
+root="$PWD"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+cd "$scratch"
+export HOME="$scratch/home" LC_ALL=C.UTF-8
+mkdir -m 700 "$HOME"
+# GitHub downloads can lose the executable bit and the source can be read-only.
+install -m 700 "$root/outputs/Clip512-linux-x86_64.AppImage" "$scratch/Clip512.AppImage"
+./Clip512.AppImage --appimage-extract > /dev/null
+app="$scratch/squashfs-root"
+llvm="$app/resources/llvm"
+test -x "$app/AppRun"
+test -x "$app/clip512"
+test -s "$app/resources/app.asar"
+test -x "$llvm/clangd"
+test -x "$llvm/clang-format"
+grep -q 'LLVM 23.1.0 (clangd and clang-format)' "$llvm/llvm-licenses"
+(cd "$llvm" && sha256sum --strict --check SHA256SUMS)
+python3 "$root/scripts/check_glibc.py" "$app/clip512" "$app/chrome_crashpad_handler" \
+    "$app/libffmpeg.so" "$llvm/clangd" "$llvm/clang-format"
+ldd "$app/clip512" > "$scratch/links"
+if grep 'not found' "$scratch/links"; then exit 1; fi
+
+if [[ ${1:-} == --runtime-only ]]; then
+    # Standard Docker seccomp profiles restrict the Chromium namespace sandbox.
+    # Run the real Electron binary and packaged modules without creating a renderer.
+    timeout 90s env -i HOME="$HOME" LANG=C.UTF-8 PATH=/nonexistent ELECTRON_RUN_AS_NODE=1 \
+        "$app/clip512" -e '
+            const path = require("node:path");
+            const smoke = path.join(process.resourcesPath, "app.asar/work/llvm-smoke.cjs");
+            require(smoke).verify().catch(e => { console.error(e); process.exitCode = 1; });
+        ' | tee "$scratch/results"
+else
+    # Require sandbox support rather than allowing AppRun to disable it.
+    unshare -Ur true
+    timeout 90s env -i HOME="$HOME" LANG=C.UTF-8 PATH=/usr/bin:/bin \
+        xvfb-run -a "$app/AppRun" --self-test --user-data-dir="$HOME/test-profile" | tee "$scratch/results"
+    grep -Fxq 'UI and MCP log OK' "$scratch/results"
+fi
+grep -Fxq 'Embedded clangd + clang-format 23.1.0 OK' "$scratch/results"

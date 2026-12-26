@@ -38,6 +38,84 @@ test('MCP is the initial tab',()=>{
   assert.ok(html.includes("switchTo('mcp');"));
 });
 
+function indexWindow(request){
+  const fragment=html.slice(html.indexOf('const indexLabels='),html.indexOf("all('#mcpHelp details'"));
+  const map={},lookup=id=>{
+    assert.ok(html.includes('id="'+id+'"'),id);
+    return map[id]??={dataset:{},removeAttribute(key){delete this[key]},
+      classList:{toggle(key,value){this[key]=value}},
+      showModal(){this.open=true},close(){this.open=false;this.onclose()}};
+  };
+  const doc={hidden:false,addEventListener(key,fn){this[key]=fn}};
+  let next;
+  const schedule=(fn,ms)=>{assert.equal(ms,2000);next=fn;return fn};
+  const cancel=fn=>{if(next===fn)next=null};
+  const render=new Function('$','request','document','setTimeout','clearTimeout','num','logTime','guest',fragment+'\nreturn renderIndex;')
+    (lookup,request,doc,schedule,cancel,String,new Intl.DateTimeFormat('ru-RU'),false);
+  return {map,render,doc,timer:()=>next};
+}
+
+test('Index window distinguishes counting, partial work, finalization, failure and a confirmed index',()=>{
+  const {map,render}=indexWindow();
+  render(null);
+  assert.ok(map.indexDetails.hidden);
+  assert.match(map.indexMessage.textContent,/project_summary/);
+  const sample={phase:'counting',processed:30,total:null,eta:null,files:null,updatedAt:Date.now()};
+  render(sample);
+  assert.equal(map.indexCount.textContent,'Найдено файлов · 30');
+  assert.equal(map.indexProgress.value,undefined);
+  assert.equal(map.indexFunctions.textContent,'—');
+  assert.equal(map.indexEta.textContent,'Оцениваю…');
+  render({...sample,phase:'indexing',total:120,eta:70,elapsed:20,files:10,updatedAt:Date.now()-13000});
+  assert.equal(map.indexCount.textContent,'Обработано 30 из 120');
+  assert.equal(map.indexProgress.value,0.25);
+  assert.equal(map.indexPercent.textContent,'25 %');
+  assert.equal(map.indexEta.textContent,'1 мин 10 с');
+  assert.ok(map.indexUpdated.classList.stale);
+  assert.ok(!map.indexPrior.hidden);
+  render({...sample,phase:'finalizing',total:30});
+  assert.equal(map.indexPercent.textContent,'');
+  assert.equal(map.indexProgress.value,undefined);
+  render({...sample,phase:'error'});
+  assert.ok(map.indexProgress.hidden);
+  assert.match(map.indexPhase.textContent,/Ошибка/);
+  render({...sample,phase:'ready',total:30,files:28,functions:42,structs:4,macros:0,eta:0,updatedAt:Date.now()-18000});
+  assert.equal(map.indexPercent.textContent,'100 %');
+  assert.equal(map.indexProgress.value,1);
+  assert.ok(!map.indexProgress.hidden);
+  assert.ok(!map.indexUpdated.classList.stale);
+  assert.ok(map.indexPrior.hidden);
+  assert.deepEqual([map.indexFiles,map.indexFunctions,map.indexStructs,map.indexMacros].map(e=>e.textContent),['28','42','4','0']);
+});
+
+test('Index polling stops on close or hide and ignores a late reply after reopening',async()=>{
+  const calls=[];
+  const {map,doc,timer}=indexWindow((action,{watch})=>{
+    assert.equal(action,'indexWatch');
+    return new Promise(resolve=>calls.push({watch,resolve}));
+  });
+  map.indexButton.onclick();
+  map.indexClose.onclick();
+  map.indexButton.onclick();
+  calls[2].resolve({indexStatus:{phase:'indexing',processed:4,total:10}});
+  await Promise.resolve();
+  calls[0].resolve({indexStatus:{phase:'ready'}});
+  await Promise.resolve();
+  assert.equal(map.indexPercent.textContent,'40 %');
+  const tick=timer()();
+  calls[3].resolve({indexStatus:{phase:'ready'}});
+  await tick;
+  assert.equal(map.indexPercent.textContent,'100 %');
+  doc.hidden=true;doc.visibilitychange();
+  assert.equal(timer(),null);
+  doc.hidden=false;doc.visibilitychange();
+  map.indexClose.onclick();
+  calls[5].resolve({indexStatus:null});
+  await Promise.resolve();
+  assert.equal(timer(),null);
+  assert.deepEqual(calls.map(c=>c.watch),[true,false,true,true,false,true,false]);
+});
+
 test('MCP defaults to all permissions and offers independent control of each group',async()=>{
   const {indexTools}=require('./index-tools.cjs');
   const {analysisTools}=require('./analysis-tools.cjs');

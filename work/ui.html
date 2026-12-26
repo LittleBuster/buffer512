@@ -89,7 +89,29 @@ dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
 #mcpPanel h2{font-size:17px;letter-spacing:-.3px}
 #mcpPanel .bar{justify-content:space-between;padding:14px 18px;gap:12px}
 #mcpPanel .bar p{margin:2px 0 0;color:var(--muted);font-size:13px}
-#mcpButton{font-size:13px;padding:8px 12px}
+#mcpPanel .bar .row{flex:none;max-width:100%;gap:8px;flex-wrap:wrap}
+#mcpPanel .bar button{font-size:13px;padding:8px 12px}
+#indexButton svg,#indexPercent,#indexEta{color:var(--mint)}
+#indexDialog{width:min(590px,94%);max-height:94vh;padding:18px 22px;font-size:14px}
+#indexDialog .row{justify-content:space-between;flex-wrap:wrap}
+#indexDialog h2{font-size:18px}
+#indexPanel{padding:16px 18px;margin-block:12px;background:#14191f;border:1px solid var(--line);border-radius:11px;font-variant-numeric:tabular-nums}
+#indexDialog #indexHeading{font-size:16px;font-weight:550;justify-content:flex-start}
+#indexHeading .dot{background:#e8c776}
+#indexPanel[data-phase=ready] .dot{background:var(--mint)}
+#indexPanel[data-phase=error] .dot{background:#ff8686}
+#indexPanel[data-phase=error] #indexPhase{color:#ffb1ab}
+#indexPercent{font:600 19px var(--mono);margin-left:auto}
+#indexProgress{margin:12px 0;height:6px;border-radius:4px;overflow:hidden}
+#indexDialog dl{display:grid;grid-template-columns:repeat(3,1fr);margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line);gap:10px}
+#indexDialog #indexTotals{grid-template-columns:repeat(4,1fr)}
+#indexDialog dt,#indexSkipped,#indexUpdated,#indexPrior{font-size:13px;color:var(--muted)}
+#indexPrior{margin-top:8px}
+#indexUpdated.stale{color:#dac494}
+#indexDialog dd{margin:4px 0 0;font:550 16px/1.4 var(--mono);overflow-wrap:anywhere}
+#indexMessage{margin:10px 0 0;color:#c5cdd7}
+#indexNote{margin:10px 0 0;color:#dac494;font-size:13px}
+@media(max-width:580px){#indexDialog{padding:12px}#indexPanel{padding:12px}#indexDialog #indexTotals{grid-template-columns:repeat(2,1fr)}#indexDialog dd{font-size:14px}}
 #mcpList{flex:1;min-height:0;overflow:auto;background:#14191f;border-block:1px solid var(--line)}
 #mcpList table{width:100%;border-spacing:0;table-layout:fixed;text-align:left}
 #mcpList th,#mcpList td{padding:10px 16px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -111,6 +133,50 @@ dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
 #mcpPanel .logFoot{justify-content:space-between;padding:8px 12px 8px 18px;gap:16px}
 #mcpLogInfo{font-size:13px;color:var(--muted)}
 #clearMcpLog{flex:none}
+#mcpPanel.guest{overflow:auto}
+#mcpPanel.guest .bar{padding-bottom:9px;flex-wrap:wrap}
+#mcpPanel.guest .bar p{display:none}
+#mcpPanel.guest .bar .row{margin-left:auto}
+#mcpPanel.guest #mcpList{min-height:110px}
+#mcpPanel.guest #mcpEmpty{padding:10px 24px}
+#mcpPanel.guest #mcpEmpty svg{display:none}
+#mcpPanel.guest #mcpEmpty strong{font-size:14px}
+#mcpPanel.guest #mcpEmpty p{font-size:13px;max-width:none}
+#mcpPanel.guest #mcpHeading[data-phase=editing],#guestStatus[data-phase=done],#guestSummary{color:var(--mint)}
+#mcpPanel.guest #mcpHeading[data-phase=reconnecting]{color:#e8c776}
+#guestStatus[data-phase=error],#mcpCancel.stop{color:#ffb1ab}
+#mcpCancel.stop{background:#42282f;border-color:#69414a}
+#mcpCancel.stop:hover:enabled{background:#54313a}
+#guestPanel{display:flex;flex-direction:column;gap:10px;padding:0 18px 14px}
+#guestPanel.reviewing{flex:1;min-height:min-content}
+#guestPanel .row{flex-wrap:wrap;gap:8px}
+#guestPanel button,#guestMode{padding:8px 12px;font-size:13px}
+#guestPanel label{display:flex;align-items:center;gap:7px;cursor:pointer}
+#guestPanel input{margin:0;accent-color:var(--mint);width:15px;height:15px}
+#guestMode{border-radius:8px;background:#242b33;border:1px solid #49515b;color:inherit;font-weight:550}
+#guestMode:focus-visible,#guestPanel input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+#guestNotice,#guestStatus{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+#guestNotice{color:#b9c4d2;font-size:13px}
+#guestPath{display:flex;align-items:center;gap:9px;min-width:170px;flex:1}
+#guestPath svg{color:var(--mint)}
+#guestFolder{font:13px/1.5 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:text}
+#guestPanel.reviewing #guestFolder{white-space:pre-wrap;overflow-wrap:anywhere}
+#guestRememberRow{font-size:13px;color:#c5cfdb}
+#guestPanel #mcpForgetFolder{padding:2px 6px}
+#guestPanel pre{user-select:text;margin:0;padding:12px 14px;background:#10151a;border:1px solid var(--line);border-radius:9px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;tab-size:4;font:13px/1.55 var(--mono)}
+#guestRequest{max-height:18vh}
+#guestPanel #guestRequest.pair{font:600 19px/1.4 var(--mono);color:var(--mint);text-align:center;letter-spacing:1px}
+#guestPreview{flex:1 1 140px;min-height:120px}
+#guestLogTitle{font-weight:550;padding:0 18px 9px}
+#guestStatus{font-size:13px}
+#guestProgress{border-radius:4px;overflow:hidden}
+@media(max-height:650px){
+ #guestPanel{gap:7px;padding-bottom:10px}
+ #guestPanel button,#guestMode{padding-block:6px}
+ #mcpPanel.guest .bar{padding-block:8px}
+ #mcpPanel.guest #mcpList{min-height:90px}
+ #mcpPanel.guest .logFoot{padding-block:4px}
+}
 @media(max-width:770px){
  #mcpList th,#mcpList td{padding:8px 10px}
  #mcpList th:first-child{width:90px}
@@ -175,7 +241,6 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <li>На втором компьютере нажми «Принимать». На первом нажми «Передать».</li>
 <li>Дождись завершения на обоих компьютерах. На втором нажми «Копировать» и вставь код в редактор или чат.</li></ol>
 <p>Во время передачи приложение заменяет содержимое буфера обмена на обоих компьютерах. Для подтверждения пакетов копирование должно работать в обе стороны. Передавай только разрешённый код без паролей и ключей. За один раз можно отправить до 256 КиБ текста.</p>
-<p id="packages" hidden>Если в Ubuntu нет нужной утилиты, проверь тип сеанса командой <code>echo $XDG_SESSION_TYPE</code>. Для X11 выполни <code>sudo apt install xclip</code>, для Wayland — <code>sudo apt install wl-clipboard</code>. Затем перезапусти приложение.</p>
 </div>
 <section id="exchange" hidden>
 <div id="editorPanel">
@@ -188,7 +253,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </div>
 <div id="testPanel" hidden>
 <div class="row"><h2>Проверка синхронизации</h2><small id="date"></small></div>
-<p>Открой «Тест буфера» на обоих компьютерах. Здесь нажми «Ждать тест», затем на Ubuntu — «Начать тест».</p>
+<p id="testInstructions">Открой «Тест буфера» на обоих компьютерах. Здесь нажми «Ждать тест», затем на Ubuntu — «Начать тест».</p>
 <p class="note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg>Тест заменит содержимое обоих буферов пробным текстом. Код из редактора останется на месте.</p>
 <table aria-label="Размер текста и пакетов">
 <thead><tr><th scope="col">Направление</th><th scope="col">Максимум за тест</th><th scope="col" title="Включая заголовок и проверочную сумму">Лимит пакета</th></tr></thead>
@@ -199,7 +264,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </table>
 <div class="footnote" id="bounds">Проверим, сколько байтов доходит целиком за одно копирование, вплоть до 65 536 Б.</div>
 <dl id="metrics">
-<div><dt>Скорость приёма</dt><dd id="rate">—</dd></div>
+<div><dt id="rateTitle">Скорость приёма</dt><dd id="rate">—</dd></div>
 <div><dt title="В 95% замеров ответ пришёл за указанное время или быстрее">RTT · медиана / p95</dt><dd id="rtt">—</dd></div>
 <div><dt>Мин. интервал</dt><dd id="interval">—</dd></div>
 <div><dt>Повтор без ответа</dt><dd id="retry">—</dd></div>
@@ -213,9 +278,50 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </section>
 <section id="mcpPanel" aria-labelledby="mcpTab">
 <div class="bar">
-<div><h2>Журнал MCP</h2><p>Последние 100 действий Codex · местное время · новые сверху</p></div>
+<div><h2 id="mcpHeading">Журнал MCP</h2><p>Последние 100 действий Codex · местное время · новые сверху</p></div>
+<div class="row">
+<button id="mcpProbe" hidden>Проверить связь</button>
+<button id="indexButton" aria-haspopup="dialog" aria-controls="indexDialog" title="Следить за индексацией через общий буфер обмена"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg><span id="indexLabel">Индексация</span></button>
 <button id="mcpButton" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m5 0h8M4 17h8m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Настройки и связь</button>
 </div>
+</div>
+<div id="guestPanel" hidden>
+<p id="guestNotice"></p>
+<div class="row" id="guestFolderRow">
+<div id="guestPath"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg><span id="guestFolder" dir="ltr"></span></div>
+<button id="mcpChooseFolder" disabled>Выбрать папку</button>
+<button id="mcpStartEdits" class="primary" disabled>Сессия MCP</button>
+</div>
+<div class="row" id="guestRememberRow">
+<label title="Ubuntu запомнит только путь, без прав доступа. Если поделиться снимком, он сохранится на втором компьютере в зашифрованном виде."><input id="guestRemember" type="checkbox" disabled>Запомнить проект</label>
+<div class="spacer"></div><button id="mcpForgetFolder" class="slim" hidden>Забыть папку</button>
+</div>
+<div id="guestSummary" hidden></div>
+<pre id="guestRequest" aria-label="Запрос Codex" tabindex="0" hidden></pre>
+<pre id="guestPreview" aria-label="Предпросмотр" tabindex="0" hidden></pre>
+<progress id="guestProgress" aria-label="Ход операции MCP" hidden></progress>
+<p id="guestStatus" role="status">Открываю проект…</p>
+<div class="row" id="guestActions">
+<button id="mcpCancel" hidden>Отменить</button>
+<div class="spacer"></div>
+<select id="guestMode" aria-label="Права доступа к папке" aria-describedby="guestNotice" hidden>
+<option value="index">Только индекс</option>
+<option value="edits">Только правки</option>
+<option value="both" selected>Индекс и правки</option>
+</select>
+<label id="guestGitLabel" hidden><input id="guestGit" type="checkbox" aria-describedby="guestNotice" checked>Git</label>
+<button id="guestAllow" class="primary" hidden>Разрешить</button>
+<button id="mcpListen" hidden>Принять запрос</button>
+<button id="mcpListenChange" hidden>Принять правку</button>
+<button id="mcpPrepare" hidden>Сессия проекта</button>
+<button id="mcpDecline" hidden>Отклонить</button>
+<button id="mcpPreview" class="primary" hidden>Показать результат</button>
+<button id="mcpApprove" class="primary" hidden>Отправить ответ</button>
+<button id="mcpApplyChange" class="primary" hidden>Применить</button>
+<button id="mcpShare" class="primary" hidden>Поделиться снимком</button>
+</div>
+</div>
+<div id="guestLogTitle" hidden>Журнал MCP</div>
 <div id="mcpList">
 <table id="mcpTable" aria-label="Последние действия Codex" hidden>
 <thead><tr><th scope="col">Начало</th><th scope="col">Действие</th><th scope="col">Статус</th><th scope="col">Длительность</th></tr></thead>
@@ -227,7 +333,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <p id="mcpEmptyMessage"></p>
 </div>
 </div>
-<div class="row logFoot">
+<div class="row logFoot" id="mcpLogFoot">
 <span id="mcpLogInfo" role="status"></span>
 <button id="clearMcpLog" class="slim" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18m-12 0V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7"/></svg>Очистить журнал</button>
 </div>
@@ -258,6 +364,31 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <button id="releaseAuth" class="primary" hidden>Войти в GitHub</button>
 </div>
 </dialog>
+<dialog id="indexDialog" aria-labelledby="indexTitle" aria-describedby="indexNote">
+<div class="row"><h2 id="indexTitle">Индексация проекта на Ubuntu</h2><button id="indexClose" class="slim" autofocus>Закрыть</button></div>
+<div id="indexPanel">
+<div class="row" id="indexHeading"><i class="dot"></i><span id="indexPhase" role="status"></span><span id="indexPercent"></span></div>
+<p id="indexMessage" hidden></p>
+<div id="indexDetails" hidden>
+<progress id="indexProgress" aria-label="Ход индексации"></progress>
+<div class="row"><span id="indexCount"></span><span id="indexSkipped"></span></div>
+<dl>
+<div><dt>Осталось ≈</dt><dd id="indexEta">—</dd></div>
+<div><dt>Прошло</dt><dd id="indexElapsed">—</dd></div>
+<div><dt>Скорость</dt><dd id="indexRate">—</dd></div>
+</dl>
+<dl id="indexTotals">
+<div><dt>Файлы</dt><dd id="indexFiles">—</dd></div>
+<div><dt>Функции</dt><dd id="indexFunctions">—</dd></div>
+<div><dt>Структуры</dt><dd id="indexStructs">—</dd></div>
+<div><dt>Макросы</dt><dd id="indexMacros">—</dd></div>
+</dl>
+<div id="indexPrior" hidden>Счётчики относятся к предыдущей версии индекса.</div>
+</div>
+</div>
+<div id="indexUpdated"></div>
+<p id="indexNote">Пока идут обновления, ничего не копируй в общий буфер обмена. Окно можно закрыть, индексация на Ubuntu продолжится.</p>
+</dialog>
 <dialog id="mcpHelp" aria-labelledby="mcpTitle">
 <div class="row"><h2 id="mcpTitle">Исходники Ubuntu в Codex</h2><button id="mcpDone" class="slim" autofocus>Закрыть</button></div>
 <div class="row"><b id="mcpViewer" role="status"></b><button id="mcpRefresh" class="slim">Обновить статус</button></div>
@@ -286,7 +417,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <summary>Память проекта и работа с кодом</summary>
 <p>В новом чате попроси Codex вызвать <code>project_context</code>. Для каждого проекта Ubuntu хранит свои заметки в SQLite. Сохранить решение можно через <code>memory_save</code>, найти через <code>memory_search</code>. Заметки хранятся открытым текстом. Не добавляй в них ключи и пароли.</p>
 <p>Перед правкой нескольких файлов создай <code>checkpoint</code> с нужными путями. Для изменений доступны <code>multi_edit</code> и <code>apply_patch</code>. Сначала просмотри план переименования или отката. Для восстановления одного файла используй <code>restore_file</code>.</p>
-<p>Для определения типа и диагностики установи на Ubuntu <code>clangd</code>, для форматирования — <code>clang-format</code>. Остальные команды работают без них.</p>
+<p>В сборку для Ubuntu уже входят <code>clangd</code> для определения типов и диагностики, а также <code>clang-format</code> для форматирования кода. Устанавливать их отдельно не нужно.</p>
 <p><code>batch_query</code> объединяет до восьми чтений. При повторном запросе кода Ubuntu проверяет его версию. Статистику сессии и экономию трафика покажет <code>transfer_stats</code>.</p>
 </details>
 <details>
@@ -302,7 +433,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <label><input id="mcpAutoIndex" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение кода, анализ C/C++ и память проекта</label>
 <label><input id="mcpAutoEdit" type="checkbox" checked aria-describedby="mcpModeInfo">Правки, удаление, откат файлов и запись заметок</label>
 <label><input id="mcpAutoGit" type="checkbox" checked aria-describedby="mcpModeInfo">Просмотр статуса, истории и различий Git</label>
-<label><input id="mcpAutoGitWrite" type="checkbox" checked aria-describedby="mcpModeInfo">Изменения в Git, включая commit, amend, rebase и push</label>
+<label><input id="mcpAutoGitWrite" type="checkbox" checked aria-describedby="mcpModeInfo">Изменения в Git, включая слияние, push и удаление веток</label>
 <p id="mcpModeInfo" class="footnote">Все отметки разрешают любые команды Buffer512 без запросов Codex. Для пакетных запросов нужны обе отметки чтения кода и просмотра Git. На Ubuntu сверь код и разреши доступ к папке.</p>
 <pre id="mcpConfig"></pre>
 <button id="mcpCopy" class="primary">Копировать настройки</button>
@@ -317,7 +448,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <h2 id="tokenHeading">Вход в GitHub</h2>
 <p>Для проверки обновлений нужен fine-grained token с доступом на чтение к LittleBuster/buffer512.</p>
 <input id="winToken" type="password" maxlength="255" autocomplete="off" placeholder="github_pat_…" style="background:#101317;color:inherit;border:1px solid #49515b;border-radius:8px;width:100%;padding:12px;margin-bottom:12px">
-<label><input id="winRemember" type="checkbox">Запомнить в этом профиле Windows</label>
+<label><input id="winRemember" type="checkbox">Запомнить на этом компьютере</label>
 <div class="row actions"><div class="spacer"></div><button id="winCancel">Отмена</button><button id="winSubmit" class="primary">Войти</button></div>
 </dialog>
 <dialog id="guard" aria-labelledby="question">
@@ -326,9 +457,13 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </dialog>
 <script>
 'use strict';
-const windows=!!window.clip512;
-if(windows)document.querySelectorAll('.peer').forEach(span=>span.textContent='Windows');
+const platform=window.clip512.platform,guest=platform==='linux',windows=platform==='win32';
 const $=id=>document.getElementById(id),edit=$('code'),all=(s,f)=>document.querySelectorAll(s).forEach(f);
+all('.peer',span=>span.textContent=guest?'Mac / Windows':windows?'Windows':'Mac');
+if(guest){
+ $('testInstructions').textContent='Открой «Тест буфера» на обоих компьютерах. На Mac или Windows нажми «Ждать тест», затем здесь — «Начать тест».';
+ $('rateTitle').textContent='Скорость отправки';
+}
 let raw='',state={},busy=false,waiting=false,online=false,seen=0,stamp=0,copyTimer,testing=false,profileKey='';
 function label(v){$('copyLabel').textContent=v}
 const num=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:1}),ms=n=>num(n)+' мс',bytes=n=>num(n)+' Б';
@@ -363,7 +498,10 @@ function hint(){
   testing?(s.profile?'Скорость измерена на пробных пакетах с учётом времени подтверждения.':'Лимит пакета включает заголовок и проверочную сумму.'):
   s.phase==='done'&&s.message?.startsWith('Принято')?'Нажми «Копировать», чтобы забрать весь код.':'Вставь код сюда и нажми «Принимать» на другом компьютере.'
 }
-function switchTo(tab){
+async function switchTo(tab){
+ if(guest&&tab!=='mcp'&&!$('mcpPanel').hidden&&guestUI.active()){
+  if(!await guestUI.cancel())return
+ }
  testing=tab==='test';
  const mcp=tab==='mcp';
  if(mcp)topLogId=undefined;
@@ -390,8 +528,8 @@ function controls(){
  $('test').hidden=busy||!testing;
  $('test').disabled=off;
  $('reset').disabled=lock||!online;
- $('updates').disabled=lock||!online;
- $('mcpButton').disabled=lock||!online;
+ $('updates').disabled=lock||!online||!!guestUI?.active();
+ $('indexButton').disabled=$('mcpButton').disabled=lock||!online;
 }
 function content(text){
  raw=text;
@@ -400,51 +538,27 @@ function content(text){
  label('Копировать');controls()
 }
 function render(s){
- // Only the old standalone WebKit launcher uses the web UI on Linux.
- // The packaged Ubuntu application has a native GTK guest panel.
- if(s.platform==='linux'&&!$('mcpTab').hidden){
-  $('mcpTab').hidden=true;
-  if(!$('mcpPanel').hidden)switchTo('editor')
- }
  if(s.backend==='missing'&&state.backend!=='missing')help(true);
  state=s;online=true;
  busy=['sending','receiving','testing'].includes(s.phase);
  if(busy&&(!$('mcpPanel').hidden||testing!==(s.phase==='testing')))switchTo(s.phase==='testing'?'test':'editor');
  document.body.dataset.p=s.phase;
  document.body.toggleAttribute('data-busy',busy);
- $('host').textContent=windows?'Windows':s.platform==='darwin'?'macOS':s.backend==='missing'?'Ubuntu':'Ubuntu · '+(s.backend==='wayland'?'Wayland':'X11');
- $('test').textContent=s.platform==='darwin'?'Ждать тест':'Начать тест';
+ $('host').textContent=windows?'Windows':guest?'Ubuntu':'macOS';
+ $('test').textContent=guest?'Начать тест':'Ждать тест';
  metrics(s);hint();
  all('.msg',e=>e.textContent=s.message||'Готов к обмену');
  all('.count',e=>e.textContent=s.total?s.current+' / '+s.total:'');
- all('progress',e=>{e.hidden=!busy;if(s.total||s.progress>0)e.value=s.progress;else e.removeAttribute('value')});
- $('packages').hidden=s.platform!=='linux';
- if(s.platform==='darwin'&&$('updates').hidden){
-  $('mcpTab').hidden=false;
+ all('#exchange progress',e=>{e.hidden=!busy;if(s.total||s.progress>0)e.value=s.progress;else e.removeAttribute('value')});
+ if($('updates').hidden){
   $('updates').hidden=false;
   releaseRequest('updateState')
  }
  controls()
 }
-const callbacks=new Map();
 let serial=0;
-window.clipReply=s=>{
- if(s.seq===0){showRelease(s);return}
- const fn=callbacks.get(s.seq);
- if(fn){callbacks.delete(s.seq);fn(s)}
-};
 function request(action,data={}){
- return new Promise((resolve,reject)=>{
-  const seq=++serial;
-  // Native sheets wait for the user to enter a token or confirm deletion.
-  const timer=action==='authorize'||action==='forgetProject'?null:setTimeout(()=>{callbacks.delete(seq);reject(Error('timeout'))},action==='updates'?15000:8500);
-  callbacks.set(seq,s=>{clearTimeout(timer);resolve(s)});
-  if(windows){
-   window.clip512.request({seq,action,...data}).then(window.clipReply,()=>{clearTimeout(timer);callbacks.delete(seq);reject(Error('bridge'))});
-   return
-  }
-  window.webkit.messageHandlers.clip.postMessage(JSON.stringify({seq,action,...data}))
- })
+ return window.clip512.request({seq:++serial,action,...data})
 }
 let releaseInfo={},releaseBusy=false,releaseTimer,remembered=false;
 function releaseControls(){
@@ -534,6 +648,7 @@ function renderMcpLog(entries){
  return running
 }
 function watchMcpLog(clear=false){
+ if(guest)return guestUI.watch(clear);
  clearTimeout(logTimer);
  const version=++logVersion;
  if($('mcpPanel').hidden||document.hidden)return;
@@ -562,6 +677,82 @@ function watchMcpLog(clear=false){
 }
 document.addEventListener('visibilitychange',()=>watchMcpLog());
 $('clearMcpLog').onclick=()=>guard('Очистить журнал MCP на этом компьютере?','Очистить',()=>watchMcpLog(true));
+const indexLabels={counting:'Считаю файлы…',indexing:'Обрабатываю файлы…',finalizing:'Сохраняю индекс…',ready:'Индекс готов',error:'Ошибка индексации'};
+function indexDuration(seconds){
+ if(!Number.isFinite(seconds))return '—';
+ if(seconds<60)return seconds+' с';
+ if(seconds<3600)return Math.floor(seconds/60)+' мин '+seconds%60+' с';
+ return Math.floor(seconds/3600)+' ч '+Math.floor(seconds/60)%60+' мин'
+}
+function renderIndex(s,placeholder='Ожидаю данные с Ubuntu'){
+ const phase=s?.phase,ready=phase==='ready',bar=$('indexProgress');
+ $('indexPanel').dataset.phase=phase||'waiting';
+ $('indexPhase').textContent=indexLabels[phase]||placeholder;
+ $('indexDetails').hidden=!s;
+ $('indexNote').hidden=ready||phase==='error';
+ $('indexPercent').textContent=$('indexUpdated').textContent='';
+ const message=s===null?'Разреши сессию с индексом на Ubuntu. Если данные не появились, вызови project_summary в Codex.':
+  phase==='error'?'Проверь папку проекта и перезапусти сессию на Ubuntu.':'';
+ $('indexMessage').textContent=message;
+ $('indexMessage').hidden=!message;
+ if(!s)return;
+ const {processed,total,rate,eta,updatedAt}=s;
+ const count=n=>Number.isFinite(n)?num(n):'—';
+ const measured=phase==='indexing'&&total>0&&processed<total;
+ bar.hidden=phase==='error';
+ if(measured||ready){
+  bar.value=ready?1:processed/total;
+  $('indexPercent').textContent=(ready?100:Math.floor(100*processed/total))+' %'
+ }else bar.removeAttribute('value');
+ $('indexCount').textContent=phase==='counting'?'Найдено файлов · '+count(processed):
+  'Обработано '+count(processed)+(Number.isFinite(total)?' из '+count(total):'');
+ $('indexSkipped').textContent='Пропущено '+count(s.skipped);
+ $('indexEta').textContent=phase==='finalizing'?'Завершение':phase==='error'?'—':
+  eta===null?'Оцениваю…':!ready&&eta===0?'< 1 с':indexDuration(eta);
+ $('indexElapsed').textContent=indexDuration(s.elapsed);
+ $('indexRate').textContent=rate>0?(rate<0.1?'< 0,1':num(rate))+' файл/с':'—';
+ $('indexFiles').textContent=count(s.files);
+ $('indexFunctions').textContent=count(s.functions);
+ $('indexStructs').textContent=count(s.structs);
+ $('indexMacros').textContent=count(s.macros);
+ $('indexPrior').hidden=ready||!Number.isFinite(s.files);
+ if(Number.isFinite(updatedAt)){
+  const date=new Date(updatedAt);
+  const stale=!ready&&phase!=='error'&&Date.now()-updatedAt>12000;
+  const when=Date.now()-updatedAt>60000?date.toLocaleString('ru-RU'):logTime.format(date);
+  $('indexUpdated').classList.toggle('stale',stale);
+  $('indexUpdated').textContent=stale?'Последние данные · '+when+'. Если обновление задерживается, вызови project_summary в Codex.':'Обновлено · '+when
+ }
+}
+let indexTimer,indexVersion=0;
+const indexDialog=$('indexDialog');
+function watchIndex(){
+ if(guest)return guestUI.showIndex();
+ clearTimeout(indexTimer);
+ const version=++indexVersion;
+ if(!indexDialog.open||document.hidden){
+  request('indexWatch',{watch:false}).catch(()=>{});
+  return
+ }
+ renderIndex(undefined,'Проверяю состояние индекса…');
+ async function refresh(){
+  try{
+   const {indexStatus,error}=await request('indexWatch',{watch:true});
+   if(version!==indexVersion)return;
+   if(error||indexStatus!==null&&!indexLabels[indexStatus?.phase])throw Error();
+   renderIndex(indexStatus)
+  }catch{
+   if(version!==indexVersion)return;
+   renderIndex(undefined,'Нет данных. Повторяю запрос…')
+  }
+  indexTimer=setTimeout(refresh,2000)
+ }
+ refresh()
+}
+$('indexButton').onclick=()=>{indexDialog.showModal();watchIndex()};
+$('indexClose').onclick=()=>indexDialog.close();
+indexDialog.onclose=watchIndex;
+document.addEventListener('visibilitychange',()=>{if(indexDialog.open)watchIndex()});
 all('#mcpHelp details',part=>part.ontoggle=()=>{
  if(part.open)all('#mcpHelp details',other=>{if(part!==other)other.open=false})
 });
@@ -589,9 +780,10 @@ const mcpPermissions={
   'get_diagnostics','project_context','memory_search','memory_get'],
  mcpAutoEdit:['create_file','edit_file','rename_file','delete_file','create_directory','remove_directory','copy_file','append_file','edit_lines',
   'apply_patch','multi_edit','rename_symbol','format_code','restore_file','checkpoint','rollback','memory_save','memory_delete'],
- mcpAutoGit:['git_status','git_diff','git_log','git_branches','git_reflog','git_review',
+ mcpAutoGit:['git_status','git_diff','git_log','git_branches','git_branch_info','git_branch_compare','git_reflog','git_review',
   'git_blame','git_show','git_diff_branches','git_stash_list','git_tags'],
  mcpAutoGitWrite:['git_fetch','git_pull','git_push','git_stage','git_unstage','git_commit','git_switch',
+  'git_branch_create','git_branch_rename','git_branch_upstream','git_branch_delete','git_merge','git_merge_continue','git_merge_abort',
   'git_amend','git_rebase','git_rebase_continue','git_rebase_abort','git_cherry_pick','git_cherry_pick_continue',
   'git_cherry_pick_abort','git_stash','git_restore','git_tag_create']
 };
@@ -649,7 +841,6 @@ $('mcpCopy').onclick=async()=>{
 };
 $('releaseClose').onclick=()=>$('releaseDialog').close();
 $('releaseAuth').onclick=()=>{
- if(!windows)return releaseRequest('authorize');
  $('winRemember').checked=false;
  $('winLogin').showModal();$('winToken').focus()
 };
@@ -720,6 +911,207 @@ function help(show){
  $('help').setAttribute('aria-expanded',String(show))
 }
 $('help').onclick=()=>help($('guide').hidden);
+// The guest never supplies a path to the bridge. Only the main process can
+// choose the directory or grant access. State polling is read-only.
+function createGuestPanel(){
+ const panel=$('guestPanel'),heading=$('mcpHeading'),mode=$('guestMode');
+ const remember=$('guestRemember'),git=$('guestGit'),notice=$('guestNotice');
+ const permissions={
+  index:{label:'Только индекс',action:'mcpEnableIndex',
+   text:'Ubuntu создаст индекс C/C++. Codex сможет читать фрагменты кода и сведения о проекте через буфер. Изменять файлы нельзя.'},
+  edits:{label:'Только правки',action:'mcpEnableEdits',
+   text:'Codex сможет создавать, менять, перемещать и удалять файлы. Предыдущие версии сохранятся в .buffer512-trash.'},
+  both:{label:'Индекс и правки',action:'mcpEnableBoth',
+   text:'Ubuntu создаст индекс C/C++. Codex сможет читать фрагменты кода, создавать, менять, перемещать и удалять файлы. Предыдущие версии сохранятся в .buffer512-trash.'}
+ };
+ function describePermissions(){
+  const extra=!git.checked?'':mode.value==='index'?' Git разрешает просмотр статуса, веток, истории и diff.':
+   ' Git также разрешает коммиты, слияние, push и удаление веток на Ubuntu и origin.';
+  notice.textContent=permissions[mode.value].text+extra+' Доступ действует без ограничения времени и повторных подтверждений до завершения сессии.'
+ }
+ mode.onchange=git.onchange=describePermissions;
+ const headings={
+  pairing:'Подключение к Codex',confirmEdits:'Сверь код и выбери права доступа',
+  editing:'Сессия MCP активна',reconnecting:'Восстановление связи MCP',
+  probing:'Проверка связи',request:'Проверь запрос',preview:'Проверь ответ',
+  review:'Проверь снимок проекта',reviewChange:'Проверь правку на Ubuntu'
+ };
+ function describe(s){
+  if(ready())return '«Сессия MCP» открывает доступ к индексу C/C++ или правкам. Для передачи проверенной копии выбери «Сессия проекта». Во время обмена ничего не копируй.';
+  switch(s.phase){
+   case 'pairing':return 'Доступ откроется после сверки кода и твоего разрешения. Пока идёт обмен, ничего не копируй.';
+   case 'editing':{
+    const rights=s.git?(s.mode==='index'?' · Git только для чтения':' · Git с push и удалением веток'):' · без Git';
+    return permissions[s.mode].label+rights+'. Сессия без ограничения времени. Смена вкладки или закрытие программы завершит доступ.'
+   }
+   case 'probing':return 'Проверка использует буфер обмена без передачи кода и имён файлов.';
+   case 'reviewChange':return '«Применить» запишет правку на диск Ubuntu. В Codex уйдёт только статус операции.';
+   case 'review':return (s.saved?
+    'Снимок заменит предыдущую копию на втором компьютере и сохранится там в зашифрованном виде до команды close_project. Ubuntu запомнит только путь.':
+    'Снимок останется в памяти до закрытия проекта или процесса MCP.')+
+    ' Копия не обновляется автоматически. Проверь код и пути на наличие секретов.';
+   case 'request':case 'preview':return 'Перед отправкой ответа проверь, что в нём нет секретов.';
+   default:return 'Пока идёт обмен, ничего не копируй на обоих компьютерах.'
+  }
+ }
+ $('mcpPanel').classList.add('guest');
+ $('mcpButton').hidden=$('indexButton').hidden=true;
+ $('indexButton').title='Открыть ход индексации проекта';
+ $('indexNote').textContent='Окно можно закрыть. Индексация продолжится, пока открыта сессия MCP.';
+ panel.hidden=false;
+ heading.textContent='Исходники проекта';
+ let current={phase:'idle'},folder='',savedFolder='',pending=false,retry=false;
+ const ready=()=>['idle','done','error'].includes(current.phase);
+ const active=()=>pending||retry||!ready();
+ function showIndex(){
+  if(indexDialog.open)renderIndex(current.indexStatus??undefined,'Подготовка индекса…')
+ }
+ function indexButton(s){
+  const show=s.phase==='editing'&&s.mode!=='edits';
+  $('indexButton').hidden=!show;
+  if(!show){
+   if(indexDialog.open)indexDialog.close();
+   return
+  }
+  const progress=s.indexStatus;
+  let label='Индекс · запуск';
+  if(progress){
+   const {phase,total,processed}=progress;
+   label=({ready:'Индекс готов',error:'Ошибка индексации',counting:'Индекс · подсчёт',finalizing:'Индекс · сохранение'})[phase]||
+    (total&&processed<total?'Индекс · '+Math.floor(100*processed/total)+' %':'Индекс · обработка')
+  }
+  $('indexLabel').textContent=label;
+  showIndex()
+ }
+ const commands=['mcpChooseFolder','mcpForgetFolder','mcpProbe','mcpStartEdits','mcpListen','mcpListenChange',
+  'mcpPrepare','mcpPreview','mcpApprove','mcpDecline','mcpApplyChange','mcpShare','mcpCancel','guestAllow'];
+ function enable(){
+  const s=current,lock=pending||retry;
+  const needsFolder=['mcpStartEdits','mcpListen','mcpListenChange','mcpPrepare','mcpShare','guestAllow','mcpApplyChange'];
+  for(const id of commands)$(id).disabled=(id==='mcpCancel'?pending:lock)||$(id).hidden||
+   (!folder&&needsFolder.includes(id));
+  $('guestAllow').disabled||=!s.request||!s.message;
+  $('mcpApplyChange').disabled||=!s.request||!s.preview;
+  $('mcpShare').disabled||=!s.preview;
+  $('mcpApprove').disabled||=!s.preview;
+  $('clearMcpLog').disabled=active()||!s.log?.length;
+  mode.disabled=git.disabled=lock;
+  remember.disabled=lock||!folder;
+  controls()
+ }
+ // Keep focus, scroll and selection stable while the user is reviewing source.
+ function showText(id,text){
+  const box=$(id);
+  box.hidden=!text;
+  if(box.textContent!==(text||'')){
+   box.textContent=text||'';
+   box.scrollTop=0
+  }
+ }
+ function renderGuest(reply){
+  const previous=current;
+  const s=current=reply.mcp;
+  if(folder!==reply.folder){
+   folder=reply.folder;
+   remember.checked=!!folder;
+   $('guestFolder').title=folder||''
+  }
+  savedFolder=reply.savedFolder;
+  $('guestFolder').textContent=folder||'Папка не выбрана';
+  const p=s.phase,confirm=p==='confirmEdits',editing=p==='editing',review=p==='review';
+  const preview=p==='preview',change=p==='reviewChange',asking=p==='request';
+  const reviewing=preview||change||review||asking||confirm;
+  const changed=previous.phase!==p||previous.request!==s.request;
+  const stage=s.reconnecting?'reconnecting':p;
+  heading.textContent=headings[stage]||'Исходники проекта';
+  heading.dataset.phase=stage;
+  if(confirm){
+   if(changed){mode.value='both';git.checked=true}
+   describePermissions()
+  }else notice.textContent=describe(s);
+  panel.classList.toggle('reviewing',reviewing);
+  $('guestFolderRow').hidden=p==='probing';
+  $('mcpChooseFolder').hidden=$('mcpStartEdits').hidden=$('mcpProbe').hidden=
+   $('guestRememberRow').hidden=$('mcpPrepare').hidden=$('mcpListen').hidden=$('mcpListenChange').hidden=!ready();
+  $('mcpForgetFolder').hidden=!ready()||!savedFolder;
+  $('mcpPreview').hidden=!asking;
+  $('mcpDecline').hidden=!asking&&!preview&&!change;
+  $('mcpApprove').hidden=!preview;
+  $('mcpApplyChange').hidden=!change;
+  $('mcpShare').hidden=!review;
+  $('guestAllow').hidden=mode.hidden=$('guestGitLabel').hidden=!confirm;
+  $('mcpCancel').hidden=ready();
+  $('mcpCancel').textContent=editing?'Завершить сессию':'Отменить';
+  $('mcpCancel').classList.toggle('stop',editing);
+  showText('guestSummary',review?s.request:'');
+  showText('guestRequest',asking||preview||change||confirm?s.request:'');
+  $('guestRequest').classList.toggle('pair',confirm);
+  showText('guestPreview',preview||change||review?s.preview:'');
+  const bar=$('guestProgress');
+  bar.hidden=ready()||reviewing||editing;
+  if(s.progress>0)bar.value=s.progress;
+  else bar.removeAttribute('value');
+  $('guestStatus').dataset.phase=p;
+  $('guestStatus').textContent=p==='idle'?(folder?'Выбери сессию, разовый запрос или правку.':'Выбери папку проекта.'):s.message;
+  $('mcpList').hidden=$('mcpLogFoot').hidden=$('guestLogTitle').hidden=reviewing;
+  const log=s.log||[],signature=JSON.stringify(log);
+  if(signature!==logCache)logCache=renderMcpLog(log)?'':signature;
+  if(reply.nativeNotice)$('notice').textContent=reply.nativeNotice;
+  indexButton(s);
+  if(changed&&reviewing)$(change||preview?'mcpDecline':'mcpCancel').focus()
+ }
+ // A late poll must never replace a newer decision or a different tab.
+ async function dispatch(action){
+  if(pending||$('mcpPanel').hidden)return false;
+  clearTimeout(logTimer);
+  const version=++logVersion,command=action!=='mcpState';
+  if(command){
+   pending=true;
+   $('notice').textContent='';
+   enable()
+  }
+  try{
+   const payload=action.startsWith('mcpEnable')?{remember:remember.checked}:{};
+   const reply=await request(action,payload);
+   if(version!==logVersion)return false;
+   if(!reply?.mcp?.phase||reply.error)throw Error();
+   retry=false;
+   renderGuest(reply);
+   return ready()
+  }catch{
+   if(version!==logVersion)return false;
+   retry=true;
+   $('guestStatus').dataset.phase='error';
+   $('guestStatus').textContent='Не удалось получить состояние MCP. Повторяю запрос…';
+   $('mcpCancel').hidden=false;
+   return false
+  }finally{
+   if(version===logVersion){
+    pending=false;
+    enable();
+    if(!document.hidden&&(!ready()||retry)){
+     const delay=retry||panel.classList.contains('reviewing')?1000:current.phase==='editing'?600:300;
+     logTimer=setTimeout(()=>dispatch('mcpState'),delay)
+    }
+   }
+  }
+ }
+ function watch(clear){
+  if(pending)return;
+  clearTimeout(logTimer);
+  logVersion++;
+  if($('mcpPanel').hidden||document.hidden)return;
+  return dispatch(clear?'mcpClearLog':'mcpState')
+ }
+ for(const id of commands)$(id).onclick=()=>{
+  if($(id).disabled||$(id).hidden)return;
+  if(id==='guestAllow')return dispatch(permissions[mode.value].action+(git.checked?'Git':''));
+  if(id==='mcpPrepare'&&remember.checked)return dispatch('mcpPrepareSaved');
+  return dispatch(id)
+ };
+ return {watch,showIndex,active,cancel:()=>dispatch('mcpCancel')}
+}
+const guestUI=guest?createGuestPanel():null;
 content('');
 switchTo('mcp');
 async function poll(){await run('state');setTimeout(poll,350)}

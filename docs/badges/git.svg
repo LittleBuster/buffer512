@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="130" height="22" viewBox="0 0 130 22" role="img" aria-label="Git · 37 команд">
+<title>Git · 37 команд</title>
+<rect x="0" y="0" width="130" height="22" rx="5" fill="#243446"/>
+<path d="M50 0h75q5 0 5 5v12q0 5-5 5H50z" stroke="none" stroke-width="0" fill="#bdadff"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(6 4) scale(0.5833)"><path d="M5 8v8m0-4h7q6 0 6-5M8 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0" stroke="#bdadff" stroke-width="2" fill="none"/></g>
+<text x="36.5" y="15" font-size="12" fill="#eff7ff" font-weight="600" text-anchor="middle">Git</text>
+<text x="90" y="15" font-size="12" fill="#092131" font-weight="700" text-anchor="middle">37 команд</text>
+</g></svg>

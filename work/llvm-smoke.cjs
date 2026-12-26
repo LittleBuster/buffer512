@@ -1,29 +1,28 @@
 'use strict';
-// Invoked only by the packaged Linux --self-test. Exercise the same entry
-// points as MCP so a system tool cannot mask a missing packaged resource.
+// Exercise the same entry points as MCP inside the released AppImage. A
+// machine with system LLVM installed must not mask a missing packaged resource.
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const {execFileSync}=require('node:child_process');
-const {dirname,join}=require('node:path');
+const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {projectIdentity}=require('./project-change.cjs');
 const {createIndex}=require('./project-index.cjs');
 const {runEdit}=require('./advanced-edits.cjs');
+const {bundledTool,packaged}=require('./bundled-llvm.cjs');
 
-async function checkTool(file){
-  const stat=await fs.lstat(file);
-  assert.ok(stat.isFile()&&stat.nlink===1&&stat.uid===process.geteuid());
-  assert.equal(stat.mode&0o7777,0o700);
+async function checkTool(name){
+  const file=await bundledTool(name);
+  assert.equal(file,join(process.resourcesPath,'llvm',name));
   const version=execFileSync(file,['--version'],{encoding:'utf8',timeout:10000,
     env:{LANG:'C',PATH:'/nonexistent'}});
   assert.match(version,/\b23\.1\.0\b/);
 }
 
 async function verify(){
-  const dir=dirname(process.execPath);
-  const clangd=join(dir,'clangd'),format=join(dir,'clang-format');
-  await assert.rejects(fs.lstat(clangd),{code:'ENOENT'});
-  await assert.rejects(fs.lstat(format),{code:'ENOENT'});
+  assert.ok(packaged,'LLVM smoke test requires Electron on Linux');
+  await checkTool('clangd');
+  await checkTool('clang-format');
   const home=await fs.mkdtemp(join(await fs.realpath(tmpdir()),'b512-llvm-'));
   let index;
   try{
@@ -39,13 +38,10 @@ async function verify(){
     assert.equal(diagnostics.unresolved,0);
     assert.ok(diagnostics.items.some(d=>d.line===3&&d.severity==='error'&&d.message.includes('UNDECLARED_VALUE')),
       JSON.stringify(diagnostics.items));
-    await checkTool(clangd);
     const type=await index.query('get_type',{path,symbol:'reading'});
     assert.match(type.hover,/\bdouble\b/);
-    await assert.rejects(fs.lstat(format),{code:'ENOENT'});
     await runEdit(root,'format_code',{path:'probe.c',style:'LLVM'},{rootId});
     assert.equal(await fs.readFile(join(root,'probe.c'),'utf8'),'int probe(void) { return 1; }\n');
-    await checkTool(format);
   }finally{
     try{await index?.close()}finally{await fs.rm(home,{recursive:true,force:true})}
   }

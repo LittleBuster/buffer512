@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="280" viewBox="0 0 960 280" role="img" aria-labelledby="title desc">
+<title id="title">93 команды MCP в восьми группах</title>
+<desc id="desc">37 команд Git, 16 для работы с файлами, 14 для индекса, 9 для анализа, 6 для снимка и поиска, 5 для памяти, 4 для сессии и 2 для обмена.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+</defs>
+<rect x="1" y="1" width="958" height="278" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="276" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="148" cy="140" r="76" fill="#101e2c" stroke="none" stroke-width="2"/>
+<path d="M150.02 48.02 A92 92 0 0 1 204.68 212.46" stroke="#7fe7c5" stroke-width="25" fill="none" stroke-linecap="butt"/>
+<path d="M201.44 214.89 A92 92 0 0 1 110.73 224.11" stroke="#78cfff" stroke-width="25" fill="none" stroke-linecap="butt"/>
+<path d="M107.06 222.39 A92 92 0 0 1 57.98 158.98" stroke="#bdadff" stroke-width="25" fill="none" stroke-linecap="butt"/>
+<path d="M57.23 155.00 A92 92 0 0 1 63.27 104.15" stroke="#ffd08b" stroke-width="25" fill="none" stroke-linecap="butt"/>
+<path d="M64.93 100.46 A92 92 0 0 1 84.28 73.64" stroke="#54cfd0" stroke-width="25" fill="none" stroke-linecap="butt"/>
+<path d="M87.26 70.91 A92 92 0 0 1 109.87 56.27" stroke="#ff9f9e" stroke-width="25" fill="none" stroke-linecap="butt"/>
+<path d="M113.59 54.68 A92 92 0 0 1 133.60 49.13" stroke="#9cc3ff" stroke-width="25" fill="none" stroke-linecap="butt"/>
+<path d="M137.61 48.59 A92 92 0 0 1 145.98 48.02" stroke="#d1e996" stroke-width="25" fill="none" stroke-linecap="butt"/>
+<text x="148" y="152" font-size="62" fill="#eff7ff" font-weight="700" text-anchor="middle">93</text>
+<text x="148" y="186" font-size="21" fill="#b6cadb" font-weight="500" text-anchor="middle">команды</text>
+<g transform="translate(311 54)">
+<rect x="0" y="-14" width="16" height="16" rx="4" fill="#7fe7c5"/>
+<text x="33" y="2" font-size="23" fill="#eff7ff" font-weight="500">Git</text>
+<text x="277" y="2" font-size="24" fill="#7fe7c5" font-weight="700" text-anchor="end" font-family="Menlo, Consolas, monospace">37</text>
+<path d="M0 23h277" stroke="#30495f" stroke-width="1.5" fill="none"/>
+</g>
+<g transform="translate(311 112)">
+<rect x="0" y="-14" width="16" height="16" rx="4" fill="#78cfff"/>
+<text x="33" y="2" font-size="23" fill="#eff7ff" font-weight="500">Файлы и правки</text>
+<text x="277" y="2" font-size="24" fill="#78cfff" font-weight="700" text-anchor="end" font-family="Menlo, Consolas, monospace">16</text>
+<path d="M0 23h277" stroke="#30495f" stroke-width="1.5" fill="none"/>
+</g>
+<g transform="translate(311 170)">
+<rect x="0" y="-14" width="16" height="16" rx="4" fill="#bdadff"/>
+<text x="33" y="2" font-size="23" fill="#eff7ff" font-weight="500">Индекс</text>
+<text x="277" y="2" font-size="24" fill="#bdadff" font-weight="700" text-anchor="end" font-family="Menlo, Consolas, monospace">14</text>
+<path d="M0 23h277" stroke="#30495f" stroke-width="1.5" fill="none"/>
+</g>
+<g transform="translate(311 228)">
+<rect x="0" y="-14" width="16" height="16" rx="4" fill="#ffd08b"/>
+<text x="33" y="2" font-size="23" fill="#eff7ff" font-weight="500">Анализ C/C++</text>
+<text x="277" y="2" font-size="24" fill="#ffd08b" font-weight="700" text-anchor="end" font-family="Menlo, Consolas, monospace">9</text>
+</g>
+<g transform="translate(637 54)">
+<rect x="0" y="-14" width="16" height="16" rx="4" fill="#54cfd0"/>
+<text x="33" y="2" font-size="23" fill="#eff7ff" font-weight="500">Снимок и поиск</text>
+<text x="277" y="2" font-size="24" fill="#54cfd0" font-weight="700" text-anchor="end" font-family="Menlo, Consolas, monospace">6</text>
+<path d="M0 23h277" stroke="#30495f" stroke-width="1.5" fill="none"/>
+</g>
+<g transform="translate(637 112)">
+<rect x="0" y="-14" width="16" height="16" rx="4" fill="#ff9f9e"/>
+<text x="33" y="2" font-size="23" fill="#eff7ff" font-weight="500">Память</text>
+<text x="277" y="2" font-size="24" fill="#ff9f9e" font-weight="700" text-anchor="end" font-family="Menlo, Consolas, monospace">5</text>
+<path d="M0 23h277" stroke="#30495f" stroke-width="1.5" fill="none"/>
+</g>
+<g transform="translate(637 170)">
+<rect x="0" y="-14" width="16" height="16" rx="4" fill="#9cc3ff"/>
+<text x="33" y="2" font-size="23" fill="#eff7ff" font-weight="500">Сессия</text>
+<text x="277" y="2" font-size="24" fill="#9cc3ff" font-weight="700" text-anchor="end" font-family="Menlo, Consolas, monospace">4</text>
+<path d="M0 23h277" stroke="#30495f" stroke-width="1.5" fill="none"/>
+</g>
+<g transform="translate(637 228)">
+<rect x="0" y="-14" width="16" height="16" rx="4" fill="#d1e996"/>
+<text x="33" y="2" font-size="23" fill="#eff7ff" font-weight="500">Обмен</text>
+<text x="277" y="2" font-size="24" fill="#d1e996" font-weight="700" text-anchor="end" font-family="Menlo, Consolas, monospace">2</text>
+</g>
+</g>
+</svg>

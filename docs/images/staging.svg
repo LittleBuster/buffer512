@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="203" viewBox="0 0 960 203" role="img" aria-labelledby="title desc">
+<title id="title">Подготовка коммита</title>
+<desc id="desc">git_stage добавляет изменения в индекс Git, git_unstage снимает подготовку. Перед git_commit проверь изменения через git_review.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+<linearGradient id="glass" x2="0" y2="1">
+<stop stop-color="#1b3145"/>
+<stop offset="1" stop-color="#101e2d"/>
+</linearGradient>
+</defs>
+<rect x="1" y="1" width="958" height="201" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="199" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<rect x="22" y="27" width="222" height="147" rx="15" fill="url(#glass)" stroke="#30495f" stroke-width="1.5"/>
+<g transform="translate(112.5 56.5) scale(1.7083)">
+<path d="M3 16 17 2l5 5L8 21l-6 1zM14 5l5 5M3 16l5 5" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="133" y="135" font-size="22" fill="#eff7ff" font-weight="600" text-anchor="middle">Рабочие файлы</text>
+<text x="281" y="53" font-size="21" fill="#7fe7c5" font-weight="500" font-family="Menlo, Consolas, monospace">git_stage</text>
+<path d="M263 78H411 m-9 -8 9 8-9 8" stroke="#7fe7c5" stroke-width="2.7" fill="none"/>
+<path d="M411 124H263m10-8-10 8 10 8" stroke="#78cfff" stroke-width="2.6" fill="none"/>
+<text x="266" y="162" font-size="21" fill="#78cfff" font-weight="500" font-family="Menlo, Consolas, monospace">git_unstage</text>
+<rect x="429" y="27" width="188" height="147" rx="15" fill="url(#glass)" stroke="#30495f" stroke-width="1.5"/>
+<g transform="translate(502.5 56.5) scale(1.7083)">
+<path d="M1 7 12 2 23 7 12 12zM2 12l10 5 10-5M2 17l10 5 10-5" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="523" y="135" font-size="22" fill="#eff7ff" font-weight="600" text-anchor="middle">Индекс Git</text>
+<text x="644" y="77" font-size="21" fill="#7fe7c5" font-weight="500" font-family="Menlo, Consolas, monospace">git_commit</text>
+<path d="M635 101H780 m-9 -8 9 8-9 8" stroke="#7fe7c5" stroke-width="2.7" fill="none"/>
+<g transform="translate(835 52) scale(2.5833)">
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M7 12H1M17 12h6" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="866" y="135" font-size="22" fill="#eff7ff" font-weight="600" text-anchor="middle">Коммит</text>
+</g>
+</svg>

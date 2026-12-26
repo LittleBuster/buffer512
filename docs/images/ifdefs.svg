@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="243" viewBox="0 0 960 243" role="img" aria-labelledby="title desc">
+<title id="title">Как проверить условную компиляцию</title>
+<desc id="desc">Учебный пример. В .config включена CONFIG_SPI. Если этот макрос определён, активен первый блок #ifdef.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+<linearGradient id="glass" x2="0" y2="1">
+<stop stop-color="#1b3145"/>
+<stop offset="1" stop-color="#101e2d"/>
+</linearGradient>
+</defs>
+<rect x="1" y="1" width="958" height="241" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="239" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<rect x="21" y="19" width="338" height="205" rx="15" fill="url(#glass)" stroke="#30495f" stroke-width="1.5"/>
+<g transform="translate(46.5 43.5) scale(1.2917)">
+<path d="M5 2h9l5 5v15H5zM14 2v6h5M9 13h6M9 17h4" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="96" y="68" font-size="23" fill="#eff7ff" font-weight="600" font-family="Menlo, Consolas, monospace">.config</text>
+<path d="M45 88h290" stroke="#30495f" stroke-width="1.5" fill="none"/>
+<text x="52" y="134" font-size="26" fill="#7fe7c5" font-weight="600" font-family="Menlo, Consolas, monospace">CONFIG_SPI=y</text>
+<text x="52" y="190" font-size="20" fill="#b6cadb" font-weight="500" font-family="Menlo, Consolas, monospace">get_config</text>
+<path d="M372 122H426 m-9 -8 9 8-9 8" stroke="#7fe7c5" stroke-width="2.7" fill="none"/>
+<rect x="443" y="19" width="496" height="205" rx="15" fill="#0e1a27" stroke="#30495f" stroke-width="1.5"/>
+<text x="463" y="55" font-size="22" fill="#78cfff" font-weight="500" font-family="Menlo, Consolas, monospace">#ifdef CONFIG_SPI</text>
+<text x="800" y="55" font-size="18" fill="#b6cadb" font-weight="500" font-family="Menlo, Consolas, monospace">get_ifdefs</text>
+<rect x="459" y="69" width="462" height="35" rx="6" fill="#163a34"/>
+<text x="501" y="94" font-size="21" fill="#7fe7c5" font-weight="500" font-family="Menlo, Consolas, monospace">spi_init();</text>
+<g transform="translate(874.5 73.5) scale(1.0417)">
+<path d="m4 12 5 5 11-11" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="463" y="130" font-size="22" fill="#78cfff" font-weight="500" font-family="Menlo, Consolas, monospace">#else</text>
+<text x="501" y="164" font-size="21" fill="#b6cadb" font-weight="500" font-family="Menlo, Consolas, monospace">fallback();</text>
+<text x="463" y="204" font-size="22" fill="#78cfff" font-weight="500" font-family="Menlo, Consolas, monospace">#endif</text>
+</g>
+</svg>

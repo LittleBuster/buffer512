@@ -7,10 +7,12 @@ const {tmpdir}=require('node:os');
 const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
 const {createActivity}=require('./mcp-activity.cjs');
+const {createIndexMonitor}=require('./index-monitor.cjs');
 const {createSessionClient,createSessionGuest}=require('./mcp-session.cjs');
 const {createEditGuest}=require('./mcp-edits.cjs');
+const {makeNativeClipboard}=require('./native.cjs');
 const {prepareChange,projectIdentity}=require('./project-change.cjs');
-const {decode}=require('./protocol.cjs');
+const {decode,transferTimeout}=require('./protocol.cjs');
 
 const timing={poll:2,tick:4,retry:60,handshake:650,watchdog:1200,wait:2000,
   finish:160,invite:250,invitePoll:8,total:3200,review:3500};
@@ -30,7 +32,8 @@ function fixture(t,opts={}) {
   const options={version:'1.5.1',timing:{...timing,...opts.timing},runGit:opts.runGit,createIndex:opts.createIndex,
     runMemory:opts.runMemory,runEdit:opts.runEdit};
   const guestLog=createActivity();
-  const guest=(opts.direct?createEditGuest:createSessionGuest)(board('guest'),{...options,projectIdentity,activity:guestLog,
+  const guestBoard=opts.wrapGuest?opts.wrapGuest(board('guest')):board('guest');
+  const guest=(opts.direct?createEditGuest:createSessionGuest)(guestBoard,{...options,projectIdentity,activity:guestLog,
     prepareChange:async(...values)=>{
       prepared.push(values[1]);
       return (opts.prepareChange??prepareChange)(...values);
@@ -39,7 +42,8 @@ function fixture(t,opts={}) {
   function client(side){
     const activity=createActivity();
     activities.push(activity);
-    const invoke=createSessionClient(board(side),{...options,activity,sessionEditsOnly:true});
+    const indexMonitor=opts.monitor?createIndexMonitor(temp):undefined;
+    const invoke=createSessionClient(board(side),{...options,activity,sessionEditsOnly:true,indexMonitor});
     return (name,args={})=>invoke(name,args,control.signal);
   }
   const call=client('a');
@@ -296,14 +300,14 @@ for(const [action,mode,git] of [
   ['mcpEnableBoth','both',false],['mcpEnableBothGit','both',true],
   ['mcpEnableEdits','edits',false],['mcpEnableEditsGit','edits',true]
 ])test('signed session limits index, Git and writes to the approved mode '+action,async t=>{
-  let opened=0,read=0,closed=0;
+  let opened=0,read=0,closed=0,refreshes=0;
   const ran=[];
   const f=fixture(t,{
     createIndex(){
       opened++;
       return {
         async query(){read++;return {items:['test.c']}},
-        invalidate(){},
+        invalidate(paths){if(!paths)refreshes++},
         async close(){closed++}
       };
     },
@@ -318,7 +322,10 @@ for(const [action,mode,git] of [
   assert.equal(state.git,git);
   assert.equal(opened,Number(index));
   for(const [name,args,allowed] of [
-    ['git_status',{},git],['git_review',{},git],['git_push',{},git&&writing],
+    ['git_status',{},git],['git_review',{},git],['git_branch_info',{},git],
+    ['git_push',{},git&&writing],['git_branch_delete',{branch:'old'},git&&writing],
+    ['git_merge',{branch:'topic'},git&&writing],['git_merge_continue',{},git&&writing],
+    ['git_merge_abort',{},git&&writing],
     ['project_tree',{},index],['create_file',example,writing],
     ['copy_file',{path:example.path,new_path:'other.c'},writing]
   ]){
@@ -330,13 +337,178 @@ for(const [action,mode,git] of [
     assert.equal((await f.send()).phase,'editing');
   }
   assert.equal(read,Number(index));
-  assert.deepEqual(ran,git?['git_status','git_review',...(writing?['git_push']:[])]:[]);
+  assert.deepEqual(ran,git?['git_status','git_review','git_branch_info',
+    ...(writing?['git_push','git_branch_delete','git_merge','git_merge_continue','git_merge_abort']:[])]:[]);
+  assert.equal(refreshes,git&&index&&writing?3:0);
   assert.equal(fs.existsSync(f.path),writing);
   await f.call('end_edit_session');
   await f.wait('done');
   assert.equal(closed,Number(index));
   await assert.rejects(f.call('project_tree'));
   await assert.rejects(f.call('git_review'));
+});
+
+for(const [operation,after] of [
+  ['read','W512 R'],['read','W512 A'],['read','I512 S'],['read','I512 D'],['write','W512 A']
+])test('one delayed clipboard bridge '+operation+' reply after '+after+' preserves the signed session',async t=>{
+  const timeout=50;
+  let delayed=false,queries=0;
+  const f=fixture(t,{
+    wrapGuest(board){
+      let last='',stale;
+      const native=makeNativeClipboard(async msg=>{
+        const reply={id:msg.id,ok:true};
+        if(msg.clipboard==='read')reply.text=await board.read();
+        else{
+          last=msg.text;
+          await board.write(last);
+        }
+        if(!delayed&&msg.clipboard===operation&&last.startsWith(after+' ')){
+          delayed=true;
+          // A lost read callback must not satisfy the next request. The write
+          // itself is already visible to the Mac while its local reply lags.
+          if(operation==='read'){stale=reply;return}
+          await pause(timeout*1.5);
+        }
+        if(stale){native.respond(stale);stale=undefined}
+        native.respond(reply);
+      },'linux',timeout);
+      return native;
+    },
+    createIndex:()=>({
+      async query(){queries++;return {building:true,processed:123}},
+      async close(){}
+    })
+  });
+  await f.pair();
+  await f.send('mcpEnableIndex');
+  await f.wait('editing');
+  assert.deepEqual(JSON.parse(await f.call('project_summary')),{building:true,processed:123});
+  assert.ok(delayed,'the test never reached the specified clipboard bridge operation');
+  assert.equal(queries,1);
+  const phase=after.startsWith('W512')?'приём запроса':'отправка ответа';
+  const action=operation==='read'?'повтор чтения':'ожидание записи';
+  const delays=(await f.send()).log.filter(e=>e.action.startsWith('Задержка буфера'));
+  assert.deepEqual(delays.map(e=>[e.action,e.status]),[['Задержка буфера · '+phase+' · '+action,'done']]);
+  const request=payload(f.writes.a,'W512');
+  assert.equal(request.n,1);
+  assert.equal(payload(f.writes.guest,'I512').nonce,request.nonce);
+  for(const [tag,sender,receiver] of [['W512','a','guest'],['I512','guest','a']]){
+    for(const kind of ['S','R','D','A','F']){
+      const side=kind==='R'||kind==='A'?receiver:sender;
+      const prefix=tag+' '+kind+' ';
+      const frames=f.writes[side].filter(line=>line.startsWith(prefix));
+      assert.equal(new Set(frames).size,1,'missing or changed frame '+prefix);
+    }
+  }
+  if(operation==='write')
+    assert.equal(f.writes.guest.filter(line=>line.startsWith('W512 A ')).length,1,'reissued an acknowledged write');
+  const end=await change(f,'end_edit_session',{},'ended');
+  assert.equal(end.n,2);
+  await f.wait('done');
+});
+
+async function recovering(f){
+  const until=Date.now()+1500;
+  while(Date.now()<until){
+    const state=await f.send();
+    assert.equal(state.phase,'editing',state.message);
+    if(state.reconnecting)return state;
+    await pause(5);
+  }
+  assert.fail('guest did not restart its listener');
+}
+
+test('Ubuntu restarts the listener with the same grant, Git mode and running index',async t=>{
+  let broken=false,opened=0,closed=0;
+  const f=fixture(t,{
+    timing:{reconnect:15},
+    wrapGuest:board=>({...board,async read(){
+      if(broken)throw transferTimeout('clipboard bridge stalled');
+      return board.read();
+    }}),
+    createIndex:()=>{opened++;return {
+      async query(){return {processed:117}},
+      async close(){closed++}
+    }},
+    runGit:async()=>({branch:'test'})
+  });
+  await f.pair();
+  await f.send('mcpEnableIndexGit');
+  broken=true;
+  const state=await recovering(f);
+  assert.equal(state.mode,'index');
+  assert.equal(state.git,true);
+  await pause(50);
+  broken=false;
+  assert.deepEqual(JSON.parse(await f.call('project_summary')),{processed:117});
+  assert.equal(JSON.parse(await f.call('git_status')).branch,'test');
+  await assert.rejects(f.call('create_file',example),/не разрешает/);
+  assert.equal(opened,1);
+  assert.equal(closed,0);
+  assert.equal(f.writes.guest.filter(x=>x.startsWith('B512 EDIT ')).length,1);
+  assert.deepEqual((await f.send()).log.filter(x=>x.action==='Восстановление сессии MCP').map(x=>x.status),['done']);
+  await f.call('end_edit_session');
+  await f.wait('done');
+  assert.equal(closed,1);
+});
+
+for(const lost of ['request','reply'])test('lost '+lost+' resynchronizes the next signed command without replay',async t=>{
+  let failed=false;
+  const f=fixture(t,{
+    timing:{handshake:220,wait:480,reconnect:10,retry:35},
+    wrapGuest:board=>({
+      ...board,
+      async read(){
+        const line=await board.read();
+        return failed&&lost==='request'&&line.startsWith('W512 S ')?'':line;
+      },
+      async write(line){
+        if(failed&&lost==='reply'&&line.startsWith('R512 S '))throw transferTimeout('lost receipt');
+        return board.write(line);
+      }
+    })
+  });
+  await f.enable();
+  failed=true;
+  await assert.rejects(f.call('create_file',example),/без повтора команды/);
+  failed=false;
+  const applied=lost==='reply';
+  assert.equal(fs.existsSync(f.path),applied);
+  const first=f.writes.a.length;
+  await f.call('create_directory',{path:'second'});
+  const frames=f.writes.a.slice(first);
+  const end=frames.findIndex(x=>x.startsWith('W512 F '));
+  assert.ok(end>0);
+  const sync=payload(frames.slice(0,end),'W512');
+  assert.equal(sync.name,'_resume_session');
+  assert.equal(sync.n,1);
+  assert.equal(payload(frames.slice(end+1),'W512').n,2);
+  assert.ok(fs.statSync(join(f.root,'second')).isDirectory());
+  assert.deepEqual(f.prepared,applied?['create_file','create_directory']:['create_directory']);
+  assert.equal(fs.existsSync(f.path),applied);
+  await f.call('end_edit_session');
+  await f.wait('done');
+});
+
+test('explicit close during recovery cancels pending restart and revokes permission',async t=>{
+  let broken=false;
+  const f=fixture(t,{timing:{reconnect:100},wrapGuest:board=>({...board,async read(){
+    if(broken)throw transferTimeout('delayed clipboard');
+    return board.read();
+  }})});
+  await f.enable();
+  broken=true;
+  await recovering(f);
+  assert.equal((await f.send('mcpCancel')).phase,'idle');
+  broken=false;
+  await pause(140);
+  const state=await f.send();
+  assert.equal(state.phase,'idle');
+  assert.equal(f.guest.busy(),false);
+  assert.ok(state.log.some(x=>x.action==='Восстановление сессии MCP'&&x.status==='cancelled'));
+  await assert.rejects(f.call('create_file',example));
+  assert.equal(fs.existsSync(f.path),false);
 });
 
 test('a guest can grant a fresh session after cancelling an unused one',async t=>{
@@ -414,4 +586,98 @@ test('each cached read is checked on Ubuntu, stats match frame bytes, a new pair
   await activate();
   assert.equal(JSON.parse(await f.call('transfer_stats')).cacheEntries,0);
   await f.call('end_edit_session');
+});
+
+const sampleStatus={phase:'indexing',processed:9,total:12,rate:1.5,eta:2,elapsed:6,
+  files:null,functions:null,structs:null,macros:null,skipped:0,revision:0};
+async function until(predicate){
+  const limit=Date.now()+1500;
+  while(!predicate()){
+    if(Date.now()>limit)throw Error('No index progress');
+    await pause(5);
+  }
+}
+
+test('live index watch shares only counters, yields to commands and stops on close and completion',async t=>{
+  let status={...sampleStatus},queries=0;
+  const f=fixture(t,{monitor:true,timing:{probeInterval:20,probeWait:100},createIndex:()=>({
+    status:()=>({...status,privatePath:'PRIVATE_PATH'}),
+    async query(){queries++;return {indexStatus:status}},
+    async close(){}
+  })});
+  const gui=createIndexMonitor(f.temp);
+  await f.pair();
+  assert.equal((await f.send()).indexStatus,undefined);
+  await f.send('mcpEnableIndex');
+  assert.equal((await f.wait('editing')).indexStatus.processed,9);
+  const frames=()=>f.writes.a.filter(x=>x.startsWith('B512 INDEX? '));
+  await pause(60);
+  assert.equal(frames().length,0);
+  assert.equal(gui.watch(true),null);
+  await until(()=>gui.watch(true)?.processed===9);
+  const {updatedAt,...reported}=gui.watch(false);
+  assert.ok(Number.isSafeInteger(updatedAt));
+  assert.deepEqual(reported,status);
+  assert.equal(queries,0);
+  const count=frames().length;
+  await pause(70);
+  assert.equal(frames().length,count);
+  assert.doesNotMatch(f.writes.guest.join(' '),/PRIVATE_PATH/);
+  const local=fs.readFileSync(join(f.temp,'Session','index.json'),'utf8');
+  assert.doesNotMatch(local,/PRIVATE_PATH/);
+  assert.ok(!local.includes(frames()[0].split(' ')[2]));
+  const replies=f.writes.guest.length;
+  f.clip.text=frames()[0];
+  await pause(35);
+  assert.equal(f.writes.guest.length,replies,'a replay must not elicit a second reply');
+  f.clip.text=frames()[0].replace(' 1 ',' 9 ');
+  await pause(35);
+  assert.equal(f.writes.guest.length,replies,'invalid signature');
+  f.clip.text='Пользователь скопировал текст';
+  gui.watch(true);
+  await pause(60);
+  assert.equal(f.clip.text,'Пользователь скопировал текст');
+  status={...status,processed:10};
+  assert.equal(JSON.parse(await f.call('project_summary')).indexStatus.processed,10);
+  assert.equal(gui.watch(true).processed,10);
+  assert.equal(queries,1);
+  status={...status,phase:'ready',processed:12,files:12,eta:0,functions:73,structs:5,macros:140,revision:1};
+  await until(()=>gui.watch(true)?.phase==='ready');
+  const end=frames().length;
+  await pause(70);
+  assert.equal(frames().length,end);
+  assert.equal(gui.watch(true).macros,140);
+  await f.call('end_edit_session');
+  assert.equal((await f.wait('done')).indexStatus,undefined);
+  assert.equal(gui.watch(false),null);
+});
+
+test('missing index permission or lost progress never closes a session or consumes a command number',async t=>{
+  const f=fixture(t,{monitor:true,timing:{probeInterval:20,probeWait:80}});
+  const gui=createIndexMonitor(f.temp);
+  await f.enable();
+  assert.equal((await f.send()).indexStatus,undefined);
+  gui.watch(true);
+  await until(()=>f.clip.text.startsWith('B512 INDEX? '));
+  const result=await f.call('create_file',example);
+  assert.match(result,/применено/);
+  assert.equal(gui.watch(false),null);
+  assert.ok(!f.writes.guest.some(s=>s.startsWith('B512 INDEX ')));
+  assert.equal(fs.readFileSync(f.path,'utf8'),example.content);
+  await f.call('end_edit_session');
+});
+
+test('Ubuntu revocation during progress clears the watch and stops further probes',async t=>{
+  const f=fixture(t,{monitor:true,timing:{probeInterval:20,probeWait:100},
+    createIndex:()=>({status:()=>sampleStatus,async close(){}})});
+  const gui=createIndexMonitor(f.temp);
+  await f.pair();
+  await f.send('mcpEnableIndex');
+  await until(()=>gui.watch(true)?.phase==='indexing');
+  await f.send('mcpCancel');
+  assert.match(f.clip.text,/^B512 STOP /);
+  await until(()=>gui.watch(true)===null);
+  const sent=f.writes.a.length;
+  await pause(70);
+  assert.equal(f.writes.a.length,sent);
 });

@@ -1,9 +1,0 @@
-{
-  "name": "clip512-windows",
-  "private": true,
-  "description": "Build-only dependencies for Buffer 512 on Windows x64",
-  "devDependencies": {
-    "electron": "45.8.2",
-    "resedit": "1.7.2"
-  }
-}

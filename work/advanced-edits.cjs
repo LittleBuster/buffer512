@@ -289,7 +289,7 @@ async function formatter(){
   try{
     const embedded=await bundledTool('clang-format');
     if(embedded)return embedded;
-  }catch{throw new EditError('Не удалось распаковать встроенный clang-format. Проверь место на диске и целостность Buffer512.')}
+  }catch{throw new EditError('Не удалось открыть встроенный clang-format. Проверь целостность AppImage и разрешение на запуск.')}
   const linux=type()==='Linux';
   const candidates=linux?['/usr/bin/clang-format',...Array.from({length:13},(_,i)=>'/usr/bin/clang-format-'+(24-i))]:
     ['/opt/homebrew/bin/clang-format','/usr/local/bin/clang-format','/usr/bin/clang-format'];

@@ -6,6 +6,7 @@ const {deflateRawSync, inflateRawSync} = require('node:zlib');
 const {setTimeout: delay} = require('node:timers/promises');
 const digest = data => createHash('sha256').update(data).digest('base64url');
 const token = () => randomBytes(9).toString('base64url');
+const transferTimeout=message=>Object.assign(Error(message),{code:'ETIMEDOUT'});
 const LIMIT=256*1024, SIZE=432;
 // Tag, session ID, separators and up to four digits for the part number.
 const payloadSize=packet=>4*Math.floor((packet-38)/4);
@@ -88,7 +89,7 @@ function createApp(clipboard, options={}) {
         const response=await io.read();
         if(accept(response))return response;
       }
-      throw Error(err);
+      throw transferTimeout(err);
     }
     setProgress('Ожидаю подтверждения со второго компьютера…',0,n);
     const ready=await exchange(start, s=>s.startsWith('C512 R '+id+' ')&&/^[-_A-Za-z0-9]{12}$/.test(s.slice(20)),handshake,
@@ -138,11 +139,12 @@ function createApp(clipboard, options={}) {
       deadline=Date.now()+(i===n?Math.max(finish,(io.retry??0)*2):watchdog+Math.max(retry,io.retry??0)*2);
       setProgress(i===n?'Код проверен. Завершаю обмен…':'Принимаю код…',i,n);
     }
-    if(complete===null) throw Error(start?'Передача прервалась. Неполный текст не использован.':'Время ожидания истекло. Включи приём и повтори отправку.');
+    if(complete===null) throw transferTimeout(start?'Передача прервалась. Неполный текст не использован.':'Время ожидания истекло. Включи приём и повтори отправку.');
     setProgress('Принято '+length.toLocaleString('ru-RU')+' Б · SHA-256 совпадает',n,n);
     return complete;
   }
   function begin(action,text){
+    delete state.timedOut;
     if(action==='send')checkText(text);
     const job=active={cancelled:false};
     const testing=action==='test', profile=state.profile;
@@ -186,7 +188,10 @@ function createApp(clipboard, options={}) {
           if(testing&&job.abortFrame)try{await clipboard.write(job.abortFrame)}catch{}
           setProgress(testing?'Тест остановлен':'Передача остановлена');
         }
-        else state.message=e.message;
+        else {
+          if(e.code==='ETIMEDOUT')state.timedOut=true;
+          state.message=e.message;
+        }
       } finally {active=null}
     })();
   }
@@ -213,4 +218,4 @@ function createApp(clipboard, options={}) {
     } catch(e){return {seq,...state,error:e.message}}
   }
 }
-module.exports={ createApp, encode, decode, LIMIT };
+module.exports={ createApp, encode, decode, LIMIT, transferTimeout };

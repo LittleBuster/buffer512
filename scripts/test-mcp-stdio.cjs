@@ -1,16 +1,15 @@
 'use strict';
-// Exercise the distributed JS through its real --mcp and --gtk-native entry
-// points. Neither child inherits credentials, user preferences or the host PATH.
+// Exercise the Electron host and guest controllers with a simulated clipboard
+// bridge. Neither child inherits credentials, user preferences or the host PATH.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {resolve,join}=require('node:path');
+const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {createHash}=require('node:crypto');
 const {createInterface}=require('node:readline');
 const {spawn,execFileSync}=require('node:child_process');
 const {setTimeout:pause}=require('node:timers/promises');
-const node=resolve(process.argv[2]||process.execPath);
-const script=resolve(process.argv[3]||join(__dirname,'..','outputs','clip512.cjs'));
+const script=join(__dirname,'stdio-peer.cjs');
 
 async function main(){
   const tmp=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'b512-mcp-')));
@@ -36,14 +35,17 @@ async function main(){
   }
 
   function launch(platform){
-    const mac=platform==='darwin',args=[];
-    if(process.platform!==platform){
-      const shim=join(tmp,platform+'.cjs');
-      fs.writeFileSync(shim,"Object.defineProperty(process,'platform',{value:'"+platform+"'});");
-      args.push('--require',shim);
+    const mac=platform==='darwin';
+    const env={HOME:tmp,PATH:tmp,BOARD:board};
+    // On Apple Silicon the Intel host can run under Rosetta, but the simulated
+    // Linux peer needs the native CPU architecture for the local Git toolchain.
+    const runtime=(!mac&&process.argv[2]&&process.env.CLIP512_TEST_GUEST_RUNTIME)||process.argv[2];
+    if(runtime){
+      env.ELECTRON_RUN_AS_NODE='1';
+      env.CLIP512_TEST_ASAR=join(runtime,'../../Resources/app.asar');
     }
-    const child=spawn(mac?node:process.execPath,[...args,script,mac?'--mcp':'--gtk-native'],{
-      cwd:tmp,env:{HOME:tmp,PATH:tmp,BOARD:board},stdio:['pipe','pipe','inherit']
+    const child=spawn(runtime||process.execPath,[script,platform],{
+      cwd:tmp,env,stdio:['pipe','pipe','inherit']
     });
     const closed=new Promise(done=>child.once('close',code=>{
       if(!stopping)failure.reject(Error(platform+' exited early, code '+code));
@@ -80,7 +82,7 @@ async function main(){
       const id=++seq;
       return new Promise(done=>{
         pending.set(id,done);
-        write(mac?{jsonrpc:'2.0',id,method,params}:{seq:id,action:method,text:params});
+        write(mac?{jsonrpc:'2.0',id,method,params}:{seq:id,action:method,remember:method==='mcpEnableBothGit'});
       });
     };
   }
@@ -89,11 +91,6 @@ async function main(){
     fs.mkdirSync(project);
     fs.writeFileSync(board,'');
     // macOS writes and Ubuntu writes replace the same simulated clipboard atomically.
-    fs.writeFileSync(join(tmp,'pbpaste'),'#!/bin/sh\nexec /bin/cat "$BOARD"\n',{mode:0o700});
-    fs.writeFileSync(join(tmp,'pbcopy'),[
-      '#!/bin/sh','set -e','/bin/cat > "$BOARD.mac"','/bin/cat "$BOARD.mac" >> "$BOARD.sent"',
-      'echo >> "$BOARD.sent"','/bin/mv "$BOARD.mac" "$BOARD"',''
-    ].join('\n'),{mode:0o700});
     const path='main.c',file=join(project,path);
     const lines=Array.from({length:100},(_,i)=>
       '// Строка '+i+' '+createHash('sha256').update('fixture-'+i).digest('hex'));
@@ -120,7 +117,7 @@ async function main(){
       'get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
       'copy_file','append_file','edit_lines',...require('../work/git-tools.cjs').gitTools.map(t=>t.name),
       ...require('../work/dev-tools.cjs').extraTools.map(t=>t.name)]);
-    assert.equal(new Set(tools.map(t=>t.name)).size,84);
+    assert.equal(new Set(tools.map(t=>t.name)).size,93);
     assert.equal(fs.readFileSync(board,'utf8'),'');
     assert.equal((await guest('mcpListen',project)).phase,'waiting');
     const pending=mac('tools/call',{name:'read_file',arguments:{path,start_line:2,end_line:99},
@@ -223,9 +220,12 @@ async function main(){
     const code=pairing.match(/\b\d{8}\b/)?.[0];
     assert.ok(code,'missing session code');
     assert.ok((await waitFor('confirmEdits')).request.includes(code));
+    const saved=join(tmp,'.config','clip512','mcp-folder');
+    assert.ok(!fs.existsSync(saved),'No path saved before local approval');
     changeDecision=true;
     await guest('mcpEnableBothGit');
-    await waitFor('editing');
+    assert.ok((await waitFor('editing')).indexStatus);
+    assert.equal(fs.readFileSync(saved,'utf8'),project);
     async function indexed(name,args){
       for(let attempt=0;attempt<6;attempt++){
         const reply=await invoke(name,args);
@@ -235,7 +235,10 @@ async function main(){
       }
       assert.fail(name+' still building for the test project');
     }
-    await indexed('project_summary');
+    const summary=JSON.parse(await indexed('project_summary'));
+    assert.equal(summary.indexStatus.phase,'ready');
+    assert.equal(summary.indexStatus.functions,1);
+    assert.deepEqual((await guest('mcpState')).indexStatus,summary.indexStatus);
     const first=await indexed('get_function',symbol);
     assert.match(first,/return 17;/);
     assert.equal(await indexed('get_function',symbol),first);
@@ -249,7 +252,7 @@ async function main(){
     const batch=await json('batch_query',{requests:[
       {name:'memory_get',arguments:{id:note.id}},{name:'get_config'},{name:'git_tags'}
     ]});
-    assert.ok(batch.results.every(r=>r.ok));
+    assert.ok(batch.results.every(r=>r.ok),JSON.stringify(batch.results.filter(r=>!r.ok)));
     assert.equal(batch.results[0].result.body,'Retain the return value');
     assert.match(JSON.stringify(batch.results[1].result),/CONFIG_MCP_FIXTURE/);
     const stats=await json('transfer_stats');
@@ -270,6 +273,17 @@ async function main(){
     await invoke('git_stage',{paths:[path]});
     assert.match(localGit('diff','--cached').toString(),/return 42;/);
     assert.equal(JSON.parse(await invoke('git_review')).ok,true);
+    const branch='fixture/topic';
+    const main=await json('git_branch_info');
+    assert.equal(main.branch,'main');
+    assert.equal(main.head,localGit('rev-parse','HEAD').toString().trim());
+    await invoke('git_branch_create',{branch,from:'main'});
+    const compared=await json('git_branch_compare',{from:'main',to:branch});
+    assert.equal(compared.mergeBase,main.head);
+    assert.equal(compared.ahead+compared.behind,0);
+    await invoke('git_branch_delete',{branch});
+    assert.equal(localGit('branch','--list',branch).length,0);
+    assert.match(localGit('diff','--cached').toString(),/return 42;/);
     assert.match(await invoke('end_edit_session'),/завершена/);
     await waitFor('done');
     const sent=fs.readFileSync(board+'.sent','utf8').trimEnd().split('\n');
@@ -279,7 +293,7 @@ async function main(){
     stopping=true;
     for(const {child} of children)child.stdin.end();
     for(const {closed} of children)assert.equal(await closed,0);
-    console.log('MCP stdio → GTK → approval → snapshot → index → cache/delta → batch → memory → config → checkpoint → multi-edit → rollback → Git review OK,',
+    console.log('MCP stdio → Electron guest → approval → snapshot → index → cache/delta → batch → memory → config → checkpoint → multi-edit → rollback → Git review → branches OK,',
       Buffer.byteLength(expected),'bytes in',packets.size,'distinct data packets ≤512 bytes');
   }
   try{

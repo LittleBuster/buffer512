@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="210" viewBox="0 0 960 210" role="img" aria-labelledby="title desc">
+<title id="title">Как тест выбирает размер пакета</title>
+<desc id="desc">Пример для вкладки «Код». Замер 512 байт даёт рабочие 500. В обратную сторону проходит вся проба в 65 536 байт, а у пакета предел 4096.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+</defs>
+<rect x="1" y="1" width="958" height="208" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="206" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<text x="36" y="43" font-size="23" fill="#eff7ff" font-weight="700">Вкладка «Код»</text>
+<text x="370" y="43" font-size="21" fill="#b6cadb" font-weight="600">Прошло за раз</text>
+<text x="682" y="43" font-size="21" fill="#b6cadb" font-weight="600">Размер пакета</text>
+<path d="M34 62h892" stroke="#30495f" stroke-width="1.5" fill="none"/>
+<g transform="translate(0 0)">
+<g transform="translate(38 87) scale(1.2500)">
+<path d="M2 3h20v7H2zM2 14h20v7H2zM6 6.5h.3M6 17.5h.3M12 6.5h6M12 17.5h6" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="86" y="110" font-size="24" fill="#eff7ff" font-weight="600">Ubuntu → Mac</text>
+<text x="372" y="110" font-size="24" fill="#eff7ff" font-weight="500" font-family="Menlo, Consolas, monospace">512 Б</text>
+<path d="M569 101H632 m-9 -8 9 8-9 8" stroke="#78cfff" stroke-width="2.7" fill="none"/>
+<rect x="680" y="78" width="242" height="46" rx="10" fill="#163044"/>
+<text x="801" y="110" font-size="25" fill="#78cfff" font-weight="700" text-anchor="middle" font-family="Menlo, Consolas, monospace">500 Б</text>
+</g>
+<g transform="translate(0 65)">
+<g transform="translate(38 87) scale(1.2500)">
+<path d="M4 16V5q0-2 2-2h12q2 0 2 2v11zM4 16l-3 4h22l-3-4M10 18h4" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="86" y="110" font-size="24" fill="#eff7ff" font-weight="600">Mac → Ubuntu</text>
+<text x="372" y="110" font-size="24" fill="#eff7ff" font-weight="500" font-family="Menlo, Consolas, monospace">≥ 65 536 Б</text>
+<path d="M569 101H632 m-9 -8 9 8-9 8" stroke="#7fe7c5" stroke-width="2.7" fill="none"/>
+<rect x="680" y="78" width="242" height="46" rx="10" fill="#14352f"/>
+<text x="801" y="110" font-size="25" fill="#7fe7c5" font-weight="700" text-anchor="middle" font-family="Menlo, Consolas, monospace">4 096 Б</text>
+</g>
+</g>
+</svg>

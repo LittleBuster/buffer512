@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="144" viewBox="0 0 960 144" role="img" aria-labelledby="title desc">
+<title id="title">Ограничения для одного файла</title>
+<desc id="desc">Текст UTF-8 внутри выбранной папки. Для индекса максимум 1 МиБ на файл, для правок 96 КиБ.</desc>
+<defs>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="1" fill="#20354b"/>
+</pattern>
+</defs>
+<rect x="1" y="1" width="958" height="142" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+<rect x="2" y="2" width="956" height="140" rx="19" fill="url(#grid)"/>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(43 46) scale(2.2500)">
+<path d="M5 2h9l5 5v15H5zM14 2v6h5M9 13h6M9 17h4" stroke="#7fe7c5" stroke-width="1.75" fill="none"/>
+</g>
+<text x="122" y="64" font-size="24" fill="#eff7ff" font-weight="600">Исходный файл</text>
+<text x="122" y="97" font-size="22" fill="#b6cadb" font-weight="500">UTF-8</text>
+<path d="M349 22v100M659 22v100" stroke="#30495f" stroke-width="1.5" fill="none"/>
+<g transform="translate(394.5 51.5) scale(1.6250)">
+<path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l7 7" stroke="#78cfff" stroke-width="1.75" fill="none"/>
+</g>
+<text x="462" y="58" font-size="21" fill="#b6cadb" font-weight="500">Индекс</text>
+<text x="462" y="98" font-size="26" fill="#78cfff" font-weight="600">до 1 МиБ</text>
+<g transform="translate(703 52) scale(1.5833)">
+<path d="M3 16 17 2l5 5L8 21l-6 1zM14 5l5 5M3 16l5 5" stroke="#ffd08b" stroke-width="1.75" fill="none"/>
+</g>
+<text x="767" y="58" font-size="21" fill="#b6cadb" font-weight="500">Правки</text>
+<text x="767" y="98" font-size="26" fill="#ffd08b" font-weight="600">до 96 КиБ</text>
+</g>
+</svg>
