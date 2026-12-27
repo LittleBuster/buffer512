@@ -2,6 +2,29 @@
 const assert=require('node:assert/strict');
 const {encode,decode}=require('../work/protocol.cjs');
 const {allTools}=require('../work/dev-tools.cjs');
+const {makeBoard}=require('./clipboard.cjs');
+const {calibrate}=require('../work/calibrate.cjs');
+const {setTimeout:pause}=require('node:timers/promises');
+
+// Run in the packaged Electron runtime, never against the user's clipboard.
+async function checkCalibration(){
+  const values=['',''];
+  const peers=['linux','darwin'].map((platform,i)=>{
+    const board=makeBoard({
+      async readText(){await pause(3);return values[i]},
+      async writeText(text){
+        values[i]=text;
+        values[1-i]=i===0?text.slice(0,512):text;
+      }
+    },platform);
+    return calibrate({read:()=>board.read(65536),write:text=>board.write(text)},
+      platform,()=>{},{hello:3000,idle:5000,rounds:9});
+  });
+  const [guest,host]=await Promise.all(peers);
+  assert.deepEqual(guest,host);
+  assert.equal(guest.up.bytes,512);
+  assert.equal(guest.down.bytes,65536);
+}
 
 async function checkPage(platform){
   const $=id=>document.getElementById(id);
@@ -39,6 +62,7 @@ async function checkPage(platform){
 }
 
 async function verify(web,platform,packaged){
+  await checkCalibration();
   const sample='Тест 512\n'.repeat(400);
   const packet=encode(sample),parts=packet.start.split(' ');
   assert.equal(decode(packet.chunks,+parts[4],parts[5]),sample);

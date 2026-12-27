@@ -8,7 +8,9 @@ const {makeBoard}=require('../desktop/clipboard.cjs');
 const {folderStore}=require('../desktop/folder.cjs');
 const {createWorker}=require('../desktop/worker-client.cjs');
 const {createGuestApp}=require('../desktop/guest.cjs');
+const {createSessionClient}=require('./mcp-session.cjs');
 const {makeStore}=require('./profile.cjs');
+const {setImmediate:nextTurn}=require('node:timers/promises');
 
 function temp(t){
   const home=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'b512-home-')));
@@ -18,18 +20,44 @@ function temp(t){
 function clipboard(){
   let current='unchanged';
   const writes=[];
-  const board=makeBoard({readText:()=>current,writeText:value=>{current=value;writes.push(value)}},'linux');
+  const board=makeBoard({
+    async readText(){return current},
+    async writeText(value){await nextTurn();current=value;writes.push(value)}
+  },'linux');
   return {board,writes};
 }
 
 test('Electron clipboard enforces byte limits and respects cancellation',async()=>{
   const {board,writes}=clipboard();
   await board.write('я'.repeat(256));
+  assert.equal(writes.length,1);
   assert.equal((await board.read(512)).length,256);
   assert.equal(await board.read(511),'');
   await assert.rejects(board.write('late',AbortSignal.abort()),{name:'AbortError'});
   await assert.rejects(board.read(512,AbortSignal.abort()),{name:'AbortError'});
   assert.equal(writes.length,1);
+});
+
+test('Electron clipboard awaits reads and propagates asynchronous failures',async()=>{
+  const board=makeBoard({
+    async readText(){return 'тест'},
+    async writeText(){throw Error('write denied')}
+  },'linux');
+  assert.equal(await board.read(8),'тест');
+  assert.equal(await board.read(7),'');
+  await assert.rejects(board.write('test'),/write denied/);
+  const denied=makeBoard({async readText(){throw Error('read denied')}},'linux');
+  await assert.rejects(denied.read(),/read denied/);
+});
+
+test('Ubuntu worker completes check_connection over an asynchronous Electron clipboard',async t=>{
+  const home=temp(t),{board}=clipboard();
+  const worker=createWorker(board,{home,config:home,version:'1.5.2'},assert.fail);
+  t.after(()=>worker.close());
+  const client=createSessionClient(board,{timing:{invite:1500,invitePoll:15,total:6000}});
+  const probe=await worker.handle({seq:1,action:'mcpProbe'});
+  assert.equal(probe.mcp.phase,'probing');
+  assert.match(await client('check_connection',{},AbortSignal.timeout(7000)),/Ubuntu ответила.*1\.5\.2/);
 });
 
 test('Guest reuses only private folder hints and never accepts a path in editor text',async t=>{

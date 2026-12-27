@@ -6,12 +6,13 @@ function makeBoard(clipboard,platform){
     backend:platform,
     async read(limit=4096,signal){
       signal?.throwIfAborted();
-      const text=clipboard.readText();
+      const text=await clipboard.readText();
+      signal?.throwIfAborted();
       return Buffer.byteLength(text)<=limit?text:'';
     },
     async write(text,signal){
       signal?.throwIfAborted();
-      clipboard.writeText(text);
+      await clipboard.writeText(text);
     }
   };
 }
