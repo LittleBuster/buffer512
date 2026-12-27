@@ -2,6 +2,8 @@
 // The Ubuntu side runs the test. The Mac only responds while its test view is armed.
 // A session is fresh even when a previous run left a message on either clipboard.
 const {randomBytes,createHash}=require('node:crypto');
+// Electron's node:crypto lacks SHAKE256. Keep probe bytes identical to SpiceBridge512.
+const {shake256}=require('@noble/hashes/sha3');
 const {performance}=require('node:perf_hooks');
 const {setTimeout:pause}=require('node:timers/promises');
 const {validate}=require('./profile.cjs');
@@ -15,7 +17,7 @@ const disconnected='Связь прервалась. Проверь автома
 const unreliable='Не получилось подтвердить границу размера. Проверь стабильность связи и повтори тест.';
 function patterned(header,n){
   if(n<112 || n>MAX || !Number.isInteger(n))throw Error('Размер пробы вне диапазона.');
-  const data=createHash('shake256',{outputLength:Math.ceil((n-header.length)*3/4)}).update(header).digest('base64url');
+  const data=Buffer.from(shake256(header,{dkLen:Math.ceil((n-header.length)*3/4)})).toString('base64url');
   return header+data.slice(0,n-header.length);
 }
 function report(p) {

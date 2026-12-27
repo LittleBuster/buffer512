@@ -15,6 +15,9 @@
     "dist:win": "node scripts/build.cjs win",
     "dist:linux": "node scripts/build.cjs linux"
   },
+  "dependencies": {
+    "@noble/hashes": "1.8.2"
+  },
   "devDependencies": {
     "@electron/asar": "3.4.1",
     "electron": "45.8.2",
