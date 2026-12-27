@@ -103,11 +103,19 @@ jobs:
       - name: Test all three renderer roles with simulated IPC
         if: runner.os == 'Linux'
         run: xvfb-run -a node_modules/.bin/electron work/ui-electron-smoke.cjs
-      - name: Build DMG and verify the installed Mac app
+      - name: Build macOS DMG
         if: runner.os == 'macOS'
         run: |
+          # electron-builder skips even ad-hoc signing on PRs. Use the existing
+          # identity '-' from scripts/build.cjs without importing any certificates.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            export CSC_FOR_PULL_REQUEST=true
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
           npm run dist:mac -- --${{ matrix.arch }}
-          node work/package-test.cjs
+      - name: Verify the DMG and installed Mac app
+        if: runner.os == 'macOS'
+        run: node work/package-test.cjs
       - name: Windows protocol and storage tests
         if: runner.os == 'Windows'
         run: node --test work/mcp-tools-test.cjs work/c-outline-test.cjs work/ui-log-test.cjs work/windows-services-test.cjs work/mcp-server-test.cjs work/mcp-session-test.cjs work/session-transfer-test.cjs work/updates-test.cjs work/release-version-test.cjs
