@@ -19,6 +19,7 @@ const uncertain='Статус правки не получен. Проверь �
 // A signed, internal no-op seals an interrupted sequence slot. Never replay
 // the original command: Ubuntu may have applied it even if the ACK was lost.
 const syncName='_resume_session';
+const folderId=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 function signed(session,q){
   q.sig=sign(null,message(session.id,q),session.privateKey).toString('base64url');
   return JSON.stringify(q);
@@ -237,7 +238,10 @@ function createEditGuest(board,options){
     await pause(timing.reconnect??1000,undefined,{signal:ctx.signal});
     if(active===ctx){
       ctx.controller.abort();
-      start(ctx.root,ctx.auto);
+      // The persisted selection already took effect before its receipt.
+      // Even if the clipboard dropped that receipt, never reopen the old root.
+      const {root,auto}=ctx.next??ctx;
+      start(root,auto);
     }
   }
   async function serve(ctx){
@@ -312,6 +316,35 @@ function createEditGuest(board,options){
       lastNonce=sync?q.args.nonce:q.nonce;
       if(sync){
         await reply('R512',{v:1,nonce:q.nonce,status:'ready'},'Восстановление сессии');
+        continue;
+      }
+      // Private Studio controls share the signed sequence above. They are
+      // never registered as MCP tools, batch members or file operations.
+      if(q.name==='__studio_folders'||q.name==='__studio_select'){
+        const listing=q.name==='__studio_folders';
+        const summary=listing?'Список папок Buffer512':'Смена папки Buffer512';
+        ctx.event=activity.begin(summary);
+        const receipt={v:1,nonce:q.nonce,status:'denied'};
+        if(ctx.auto&&!('base' in q)&&q.args&&Object.getPrototypeOf(q.args)===Object.prototype&&
+           (listing?options.studioFolders&&Object.keys(q.args).length===0:
+             options.studioSelect&&Object.keys(q.args).length===1&&folderId(q.args.id))){
+          try{
+            if(listing){
+              const {active,folders}=await options.studioFolders();
+              const result={active,folders:folders.map(({id,path,git})=>({id,path,git}))};
+              if(result.folders.length>100||Buffer.byteLength(JSON.stringify(result))>30000)throw invalid();
+              receipt.result=result;
+              receipt.status='ok';
+            }else{
+              ctx.next=await options.studioSelect(q.args.id,ctx.signal);
+              receipt.status='applied';
+            }
+          }catch{receipt.status='failed'}
+        }
+        if(ctx!==active)return;
+        ctx.event.finish(['ok','applied'].includes(receipt.status)?'done':'error');
+        await reply('R512',receipt,summary,!!ctx.next);
+        if(ctx.next)return;
         continue;
       }
       const ending=q.name==='end_edit_session';

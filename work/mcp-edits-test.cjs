@@ -4,12 +4,13 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {join}=require('node:path');
 const {tmpdir}=require('node:os');
-const {randomBytes}=require('node:crypto');
+const {randomBytes,randomUUID,generateKeyPairSync,sign}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
 const {createActivity}=require('./mcp-activity.cjs');
 const {createIndexMonitor}=require('./index-monitor.cjs');
 const {createSessionClient,createSessionGuest}=require('./mcp-session.cjs');
 const {createEditGuest}=require('./mcp-edits.cjs');
+const {exchange}=require('./mcp-link.cjs');
 const {makeNativeClipboard}=require('./native.cjs');
 const {prepareChange,projectIdentity}=require('./project-change.cjs');
 const {decode,transferTimeout}=require('./protocol.cjs');
@@ -34,6 +35,7 @@ function fixture(t,opts={}) {
   const guestLog=createActivity();
   const guestBoard=opts.wrapGuest?opts.wrapGuest(board('guest')):board('guest');
   const guest=(opts.direct?createEditGuest:createSessionGuest)(guestBoard,{...options,projectIdentity,activity:guestLog,
+    studioFolders:opts.studioFolders,studioSelect:opts.studioSelect,
     prepareChange:async(...values)=>{
       prepared.push(values[1]);
       return (opts.prepareChange??prepareChange)(...values);
@@ -89,8 +91,77 @@ function fixture(t,opts={}) {
     assert.ok(!logs.includes(root));
     assert.doesNotMatch(logs,/REMOTE_BODY|LOCAL_PREVIEW_ONLY|PRIVATE_ERROR|oldValue|newValue/);
   });
-  return {root,temp,path,clip,writes,guest,call,client,send,wait,pair,enable,prepared,control};
+  return {root,temp,path,clip,writes,guest,call,client,send,wait,pair,enable,prepared,control,board};
 }
+
+async function studio(f,automatic=true){
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+  const key=publicKey.export({format:'der',type:'spki'}).toString('base64url');
+  const auto=automatic?{rootId:await projectIdentity(f.root),git:false}:undefined;
+  await f.guest.handle({action:'mcpStartEdits',text:f.root,auto});
+  for(let n=0;n<200&&!f.clip.text.startsWith('B512 EDIT ');n++)await pause(5);
+  assert.match(f.clip.text,/^B512 EDIT /);
+  const id=f.clip.text.split(' ')[2];
+  const ctx={id,board:f.board('a'),timing,platform:'darwin',signal:f.control.signal};
+  await exchange(ctx,'E512',JSON.stringify({v:1,key}));
+  if(!automatic){
+    await f.wait('confirmEdits');
+    await f.send('mcpEnableBothGit');
+  }
+  await f.wait('editing');
+  let n=0;
+  async function request(name,args,drop=false){
+    const nonce=randomBytes(12).toString('base64url');
+    const data=Buffer.from(JSON.stringify(['B512 edits 1',id,++n,nonce,name,args]));
+    const sig=sign(null,data,privateKey).toString('base64url');
+    await exchange(ctx,'W512',JSON.stringify({v:1,n,nonce,name,args,sig}));
+    if(drop)return;
+    const reply=JSON.parse(await exchange(ctx,'R512'));
+    assert.equal(reply.nonce,nonce);
+    return reply.status;
+  }
+  return {id,request};
+}
+
+for(const automatic of [false,true])test('private folder controls enforce auto acceptance and strict arguments, auto='+automatic,async t=>{
+  let calls=0;
+  const f=fixture(t,{direct:true,createIndex:()=>({async close(){}}),
+    studioFolders:()=>{calls++},studioSelect:()=>{calls++}});
+  const {request}=await studio(f,automatic);
+  assert.equal(await request('__studio_folders',automatic?{extra:true}:{}),'denied');
+  assert.equal(await request('__studio_select',automatic?{id:f.root}:{id:randomUUID()}),'denied');
+  assert.equal(await request('__studio_select',{id:randomUUID(),path:f.root}),'denied');
+  assert.equal(calls,0);
+  assert.deepEqual(f.prepared,[]);
+});
+
+test('lost Studio selection receipt closes the old index and reopens only the selected root',async t=>{
+  const selected=randomUUID(),closed=[],opened=[];
+  let calls=0;
+  const f=fixture(t,{direct:true,timing:{reconnect:30},
+    createIndex:root=>{opened.push(root);return {async close(){closed.push(root)}}},
+    studioSelect:async(id,signal)=>{
+      assert.equal(id,selected);
+      signal.throwIfAborted();
+      calls++;
+      return {root:other,auto:{rootId:await projectIdentity(other),git:true}};
+    },
+    wrapGuest:board=>({...board,async write(frame){
+      if(frame.startsWith('R512 S '))throw Error('dropped receipt');
+      await board.write(frame);
+    }})});
+  const other=join(f.temp,'other');
+  fs.mkdirSync(other);
+  const {id,request}=await studio(f);
+  await request('__studio_select',{id:selected},true);
+  for(let n=0;n<200&&!f.clip.text.startsWith('B512 EDIT ');n++)await pause(5);
+  assert.match(f.clip.text,/^B512 EDIT /);
+  assert.notEqual(f.clip.text,'B512 EDIT '+id);
+  assert.deepEqual(closed,[f.root]);
+  assert.match(await f.call('start_edit_session'),/правки и Git/);
+  assert.deepEqual(opened,[f.root,other]);
+  assert.equal(calls,1);
+});
 
 // Inspect real decoded acknowledgements instead of searching compressed packets.
 function payload(frames,tag){

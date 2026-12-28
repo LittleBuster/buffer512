@@ -91,14 +91,19 @@ async function openWindow({root,home,board,services,store}){
       if(!view.isDestroyed())view.destroy();
     });
   });
-  async function handle({action,seq,text,remember,watch,git}){
+  async function handle({action,seq,text,remember,watch,git,folderId}){
     if(guest&&(guestActions.has(action)||editorActions.has(action))){
       let chosen;
-      if(action==='mcpChooseFolder'&&!checking){
-        const selected=await dialog.showOpenDialog(view,{title:'Выбери папку проекта',properties:['openDirectory']});
+      if((action==='mcpChooseFolder'||action==='mcpAddFolder')&&!checking){
+        const adding=action==='mcpAddFolder';
+        const selected=await dialog.showOpenDialog(view,{
+          title:adding?'Разрешить доступ к проекту из Studio':'Выбери папку проекта',
+          buttonLabel:adding?(git===true?'Добавить с Git':'Добавить без Git'):'Выбрать папку',
+          properties:['openDirectory']});
         if(!selected.canceled)chosen=selected.filePaths[0];
       }
-      return project.handle({seq,action,chosen,remember:remember===true,git:git===true,text:editorActions.has(action)?text:undefined});
+      const id=typeof folderId==='string'&&folderId.length===36?folderId:undefined;
+      return project.handle({seq,action,chosen,folderId:id,remember:remember===true,git:git===true,text:editorActions.has(action)?text:undefined});
     }
     if(!guest){
       if(editorActions.has(action)){
