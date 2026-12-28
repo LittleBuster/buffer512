@@ -1,6 +1,6 @@
 'use strict';
-// A separate, foreground-only grant for project changes. Each grant pins a
-// local root and a fresh public key. Reading a snapshot never creates a grant.
+// Manual and trusted-folder sessions both pin a local root and a fresh
+// public key. Reading a snapshot never creates a grant.
 const {randomBytes,generateKeyPairSync,createPublicKey,createHash,sign,verify}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
 const {hasResult,summaryFor,allowed}=require('./dev-tools.cjs');
@@ -14,7 +14,7 @@ const code=(id,key)=>String(createHash('sha256').update('B512 edits 1 '+id+' '+k
 const message=(id,q)=>Buffer.from(JSON.stringify(['B512 edits 1',id,q.n,q.nonce,q.name,q.args,...(q.base?[q.base]:[])]));
 const invalid=()=>Error('Подпись или номер правки не совпадает. Сессия закрыта.');
 const modes=new Map([['mcpEnableEdits','edits'],['mcpEnableIndex','index'],['mcpEnableBoth','both']]);
-const startHint='На Ubuntu выбери папку и нажми «Сессия MCP», затем вызови start_edit_session.';
+const startHint='На Ubuntu включи «Автоприём MCP» для проекта или нажми «Сессия MCP». Затем вызови start_edit_session.';
 const uncertain='Статус правки не получен. Проверь файл на Ubuntu перед повтором.';
 // A signed, internal no-op seals an interrupted sequence slot. Never replay
 // the original command: Ubuntu may have applied it even if the ACK was lost.
@@ -38,15 +38,24 @@ function createEditClient(board,{store,indexMonitor,timing={}}){
     grant=undefined;
   }
   async function start(abort,report){
-    report(startHint);
+    report('Ищу сессию MCP на Ubuntu…');
     const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??75000)]);
     const deadline=Date.now()+(timing.invite??45000);
-    let id;
+    const poll=timing.invitePoll??180;
+    let id,probe,findAt=Date.now()+poll*2;
     do{
       signal.throwIfAborted();
-      const m=/^B512 EDIT ([-_A-Za-z0-9]{16})$/.exec((await board.read(512)).trim());
+      const current=(await board.read(512,signal)).trim();
+      const m=/^B512 EDIT ([-_A-Za-z0-9]{16})$/.exec(current);
       if(m&&m[1]!==grant?.id){id=m[1];break}
-      await pause(timing.invitePoll??180,undefined,{signal});
+      // The old host may have disappeared without sending STOP, or ordinary
+      // clipboard use may have displaced the invitation.
+      if(Date.now()>=findAt&&(!probe||current===probe)){
+        probe='B512 FIND '+nonce();
+        await board.write(probe,signal);
+        findAt=Date.now()+(timing.findInterval??3000);
+      }
+      await pause(poll,undefined,{signal});
     }while(Date.now()<deadline);
     if(!id)throw Error(grant?'Сессия уже открыта. Заверши её через end_edit_session.':startHint);
     clear();
@@ -54,10 +63,26 @@ function createEditClient(board,{store,indexMonitor,timing={}}){
     const key=publicKey.export({format:'der',type:'spki'}).toString('base64url');
     const ctx={id,board,signal,timing,store,platform:'darwin'};
     await exchange(ctx,'E512',JSON.stringify({v:1,key}));
+    // Older and manual guests have no auto receipt. Keep the existing
+    // comparison-code flow unless this specific invitation was accepted.
+    const until=Date.now()+(timing.acceptWait??Math.min(1500,poll*10));
+    let access;
+    do{
+      await pause(Math.min(poll,50),undefined,{signal});
+      const line=(await board.read(512,signal)).trim();
+      if(line==='B512 STOP '+id)throw Error('Сессия закрыта на Ubuntu.');
+      if(line==='B512 ACTIVE '+id+' BOTH'||line==='B512 ACTIVE '+id+' BOTH_GIT'){
+        access=line;
+        break;
+      }
+    }while(Date.now()<until);
     grant={id,privateKey,n:0,cache:makeCache(),meter:createMeter()};
     grant.monitor=indexMonitor?.open(board,grant,timing);
-    grant.monitor?.frame(ctx.idleFrame);
-    return 'Код сверки '+code(id,key)+'. Сравни его с Ubuntu, проверь папку, выбери режим и нажми «Разрешить». '+
+    grant.monitor?.frame(access||ctx.idleFrame);
+    if(access)return 'Сессия MCP открыта автоматически. '+(access.endsWith('_GIT')?
+      'Доступны индекс, правки и Git.':'Доступны индекс и правки без Git.');
+    return 'Если Ubuntu показывает окно подтверждения, сравни код '+code(id,key)+
+      ', проверь папку, выбери режим и нажми «Разрешить». При автоприёме подтверждение не требуется. '+
       'Операции выбранного режима разрешены до завершения сессии. С индексом вызови project_context для чтения памяти проекта.';
   }
   async function call(name,args,abort,report,event){
@@ -142,13 +167,14 @@ function createEditGuest(board,options){
   const execute=createOperations(options);
   let active,state;
   function set(phase,message,request=''){
-    state={phase,message,request,preview:'',progress:0,...(phase==='editing'?{mode:active.mode,git:active.git}:{})};
+    state={phase,message,request,preview:'',progress:0,...(active?.auto?{auto:true}:{}),
+      ...(phase==='editing'?{mode:active.mode,git:active.git}:{})};
   }
   function finish(ctx,phase,message){
     if(active!==ctx)return;
     clearTimeout(ctx.timer);
     ctx.controller.abort();
-    ctx.closed=ctx.index?.close().catch(()=>{});
+    ctx.closed??=ctx.index?.close().catch(()=>{});
     const status=phase==='done'?'done':phase==='idle'?'cancelled':'error';
     ctx.event?.finish(status);
     ctx.recovery?.finish(status);
@@ -163,22 +189,60 @@ function createEditGuest(board,options){
     });
   }
   async function pair(ctx){
-    ctx.rootId=await projectIdentity(ctx.root);
-    if(active!==ctx)return;
     ctx.invitation='B512 EDIT '+ctx.id;
-    await board.write(ctx.invitation);
+    await board.write(ctx.invitation,ctx.signal);
     const {key}=decode(await exchange(ctx,'E512'),['key'],512);
     if(typeof key!=='string'||!/^[-_A-Za-z0-9]{59}$/.test(key))throw invalid();
     const publicKey=createPublicKey({key:Buffer.from(key,'base64url'),format:'der',type:'spki'});
     if(publicKey.asymmetricKeyType!=='ed25519')throw invalid();
     if(active!==ctx)return;
     ctx.publicKey=publicKey;
+    if(ctx.auto){
+      if(await projectIdentity(ctx.root)!==ctx.rootId)throw Error('Папка проекта изменилась.');
+      if(active!==ctx)return;
+      ctx.mode='both';
+      ctx.git=ctx.auto.git;
+      return serve(ctx);
+    }
     set('confirmEdits','Сравни код с ответом Codex. При совпадении выбери права для этой папки.',
       'Код сверки '+code(ctx.id,key));
     ctx.timer=setTimeout(()=>finish(ctx,'error','Время сверки истекло.'),timing.review??120000);
     ctx.timer.unref?.();
   }
+  async function listen(ctx){
+    ctx.rootId=await projectIdentity(ctx.root);
+    if(active!==ctx)return;
+    if(!ctx.auto)return pair(ctx);
+    if(ctx.rootId!==ctx.auto.rootId)throw Error('Папка проекта изменилась. Отключи автоприём и выбери её заново.');
+    ctx.onFind=async tag=>{
+      if(tag==='E512')return board.write(ctx.invitation,ctx.signal);
+      ctx.replacing=true;
+      throw Error('Клиент запросил новую сессию.');
+    };
+    try{
+      await pair(ctx);
+    }catch{
+      if(ctx!==active)return;
+      ctx.event.finish(ctx.replacing?'cancelled':'error');
+      ctx.recovery?.finish('error');
+      if(!ctx.replacing&&ctx.connected)activity.begin('Обрыв связи MCP · повторный поиск').finish('error');
+    }
+    if(ctx!==active)return;
+    // Close the previous index before a fresh invitation. Keep the listener
+    // cancellable throughout the backoff, even while the renderer is hidden.
+    set('pairing','Сеанс завершён. Возобновляю поиск MCP…');
+    state.reconnecting=true;
+    ctx.closed=ctx.index?.close().catch(()=>{});
+    await ctx.closed;
+    await pause(timing.reconnect??1000,undefined,{signal:ctx.signal});
+    if(active===ctx){
+      ctx.controller.abort();
+      start(ctx.root,ctx.auto);
+    }
+  }
   async function serve(ctx){
+    // A transfer has bounded timeouts once its first packet arrives.
+    ctx.timing={...timing,wait:Infinity};
     const prefix=({edits:'Только правки',index:'Только индекс',both:'Индекс и правки'})[ctx.mode]+(ctx.git?' + Git':'')+' · ';
     if(ctx.mode!=='edits'){
       if(!createIndex)throw Error('Индекс недоступен. Обнови приложение Ubuntu.');
@@ -187,6 +251,14 @@ function createEditGuest(board,options){
     set('editing',prefix+'Ожидаю запросы Codex до завершения сессии.');
     ctx.event.finish();
     ctx.connected=true;
+    if(ctx.auto){
+      // Older hosts can still use the standard EDIT invitation. Don't
+      // overwrite their first signed request if it is already on the board.
+      if((await board.read(512,ctx.signal)).trim()===ctx.idleFrame){
+        ctx.probeFrame='B512 ACTIVE '+ctx.id+(ctx.git?' BOTH_GIT':' BOTH');
+        await board.write(ctx.probeFrame,ctx.signal);
+      }
+    }
     ctx.onDelay=(tag,op)=>{
       const phase=tag==='W512'?'приём запроса':'отправка ответа';
       const action=op==='read'?'повтор чтения':'ожидание записи';
@@ -284,28 +356,32 @@ function createEditGuest(board,options){
       const payload={v:1,nonce:q.nonce,status};
       if(reading)payload.result=result;
       await reply(reading?'I512':'R512',payload,summary,ending);
-      if(ending){finish(ctx,'done','Сессия MCP завершена.');return}
+      if(ending){
+        if(!ctx.auto)finish(ctx,'done','Сессия MCP завершена.');
+        return;
+      }
     }
   }
-  async function handle({action,text}){
+  function start(root,auto){
+    const controller=new AbortController();
+    active={id:nonce(),root,auto,board,store,platform:'linux',op:'change',
+      timing:auto?{...timing,wait:Infinity}:{wait:120000,...timing},signal:controller.signal,controller,
+      event:activity.begin(auto?'Автоприём сессии MCP':'Согласование сессии MCP')};
+    set('pairing',auto?'Ожидаю подключения Codex. Вызови start_edit_session.':
+      'Вызови start_edit_session в Codex, затем сравни код.');
+    launch(active,listen);
+  }
+  async function handle({action,text,auto}){
     const ctx=active;
     if(!ctx&&action==='mcpStartEdits'){
       if(!projectIdentity||!prepareChange||typeof text!=='string'||!text.startsWith('/')){
         set('error','Выбери папку проекта на Ubuntu.');return state;
       }
-      const controller=new AbortController();
-      active={id:nonce(),root:text,board,store,platform:'linux',op:'change',
-        timing:{wait:120000,...timing},signal:controller.signal,controller,
-        event:activity.begin('Согласование сессии MCP')};
-      set('pairing','Вызови start_edit_session в Codex, затем сравни код.');
-      launch(active,pair);
+      start(text,auto);
     }else if(ctx&&state.phase==='confirmEdits'&&typeof action==='string'&&modes.has(action.replace(/Git$/,''))){
       clearTimeout(ctx.timer);
       ctx.mode=modes.get(action.replace(/Git$/,''));
       ctx.git=action.endsWith('Git');
-      // Only waiting for the next command is unbounded. Packet timeouts
-      // still apply as soon as the start frame arrives.
-      ctx.timing={...timing,wait:Infinity};
       launch(ctx,serve);
     }else if(action==='mcpCancel'){
       if(ctx){

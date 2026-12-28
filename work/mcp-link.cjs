@@ -28,14 +28,20 @@ function decode(text,fields,max,optional=[]){
 function channel(board,tag,id,signal,ctx){
   const prefix=tag+' ';
   const onDelay=op=>ctx.onDelay?.(tag,op);
-  let waiting=tag==='W512'&&ctx.platform==='linux';
+  let waiting=(tag==='W512'||tag==='E512')&&ctx.platform==='linux';
   return {
     backend:board.backend,
     async read(){
       const line=(await board.read(512,signal,onDelay,mcpTimeout)).trim();
       signal.throwIfAborted();
       if(line==='B512 STOP '+id)throw Error('Запрос отменён на другом компьютере.');
-      if(waiting&&line.startsWith('B512 INDEX? ')){
+      // Only a locally armed auto listener handles discovery. Never interrupt
+      // a packet, an operation, or delivery of its receipt to replace a peer.
+      if(waiting&&ctx.onFind&&/^B512 FIND [-_A-Za-z0-9]{16}$/.test(line)){
+        await ctx.onFind(tag);
+        return '';
+      }
+      if(waiting&&tag==='W512'&&line.startsWith('B512 INDEX? ')){
         await answerIndex(ctx,line).catch(()=>{});
         return '';
       }

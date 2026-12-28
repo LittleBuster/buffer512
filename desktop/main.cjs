@@ -91,14 +91,14 @@ async function openWindow({root,home,board,services,store}){
       if(!view.isDestroyed())view.destroy();
     });
   });
-  async function handle({action,seq,text,remember,watch}){
+  async function handle({action,seq,text,remember,watch,git}){
     if(guest&&(guestActions.has(action)||editorActions.has(action))){
       let chosen;
       if(action==='mcpChooseFolder'&&!checking){
         const selected=await dialog.showOpenDialog(view,{title:'Выбери папку проекта',properties:['openDirectory']});
         if(!selected.canceled)chosen=selected.filePaths[0];
       }
-      return project.handle({seq,action,chosen,remember:remember===true,text:editorActions.has(action)?text:undefined});
+      return project.handle({seq,action,chosen,remember:remember===true,git:git===true,text:editorActions.has(action)?text:undefined});
     }
     if(!guest){
       if(editorActions.has(action)){

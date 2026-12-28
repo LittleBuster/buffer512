@@ -8,8 +8,13 @@ app.setPath('userData',home);
 app.setPath('sessionData',home);
 app.disableHardwareAcceleration();
 app.on('quit',()=>fs.rmSync(home,{force:true,recursive:true}));
-function mockBridge(platform){
- const mock=window.mock={calls:[],folder:'',savedFolder:'',mcp:{phase:'idle'},log:[]};
+function mockBridge(platform,autoStart){
+ const mock=window.mock={calls:[],folder:'',savedFolder:'',mcp:{phase:'idle'},log:[],autoEnabled:false,autoGit:false};
+ if(autoStart){
+  mock.folder=mock.savedFolder='/tmp/saved';
+  mock.autoEnabled=true;
+  mock.mcp={phase:'pairing',auto:true};
+ }
  window.clip512={platform,async request(msg){
   mock.calls.push(msg);
   const {seq,action}=msg;
@@ -18,7 +23,17 @@ function mockBridge(platform){
   if(action==='mcpLog')return {seq,entries:[]};
   if(action==='mcpPath')return {seq,path:'/Launcher with spaces',saved:false};
   if(action==='mcpChooseFolder')mock.folder='/tmp/Пример <b>папка</b>';
-  if(action==='mcpForgetFolder')mock.savedFolder=mock.folder='';
+  if(action==='mcpForgetFolder'||action==='mcpAutoOff'){
+   if(action==='mcpForgetFolder')mock.savedFolder=mock.folder='';
+   mock.autoEnabled=mock.autoGit=false;
+   mock.mcp={phase:'idle'}
+  }
+  if(action==='mcpAutoOn'){
+   mock.autoEnabled=true;
+   mock.autoGit=msg.git;
+   mock.savedFolder=mock.folder;
+   mock.mcp={phase:'pairing',auto:true}
+  }
   if(action==='mcpStartEdits')mock.mcp={phase:'confirmEdits',message:'Сверь код',request:'Код сверки 12345678'};
   if(action.startsWith('mcpEnable')){
    const mode=action.slice(9).replace(/Git$/,'').toLowerCase();
@@ -33,10 +48,14 @@ function mockBridge(platform){
   if(action==='mcpPreview')mock.mcp={phase:'preview',request:'test',preview:'<code>literal</code>'};
   if(action==='mcpListenChange')mock.mcp={phase:'reviewChange',request:'edit',preview:'diff'};
   if(['mcpApplyChange','mcpApprove','mcpShare','mcpDecline'].includes(action))mock.mcp={phase:'done'};
-  return {seq,mcp:{...mock.mcp,log:mock.log},folder:mock.folder,savedFolder:mock.savedFolder}
+  const {folder,savedFolder,autoEnabled,autoGit}=mock;
+  const reply={seq,mcp:{...mock.mcp,log:mock.log},folder,savedFolder,autoEnabled,autoGit};
+  if(autoStart==='delayed'&&action==='mcpState'&&!mock.releaseFirst)
+   await new Promise(resolve=>{mock.releaseFirst=resolve});
+  return reply
  }};
 }
-async function exercise(platform){
+async function exercise(platform,autoStart){
  const by=id=>document.getElementById(id);
  const seen=id=>by(id).getClientRects().length>0;
  const must=(condition,detail)=>{if(!condition)throw Error(platform+' / '+detail)};
@@ -57,9 +76,50 @@ async function exercise(platform){
  checkLayout();
  if(platform==='linux'){
   must(!seen('mcpButton')&&!seen('indexButton')&&!count('mcpLog'),'guest controls');
+  if(autoStart){
+   if(autoStart==='delayed'){
+    await click('editorTab');
+    window.mock.releaseFirst();await pause(15);
+    must(count('mcpCancel')===1&&seen('editorPanel'),'cancel before first state');
+    await click('mcpTab');
+    must(seen('mcpAutoOn')&&!seen('mcpCancel'),'ignore late startup state')
+   }else{
+    must(by('guestAuto').checked&&seen('mcpCancel')&&!seen('guestAllow'),'saved automatic search');
+    must(by('mcpHeading').dataset.phase==='searching','search heading')
+   }
+   must(!count('mcpAutoOn')&&!count('mcpStartEdits'),'polling never starts sessions');
+   return
+  }
   must(by('mcpStartEdits').disabled,'folder required');
+  must(by('guestAuto').disabled&&by('guestAutoGit').disabled,'auto requires folder');
   await click('mcpChooseFolder');
   must(!by('guestFolder').children.length&&by('guestRemember').checked,'folder text');
+  must(!by('guestAuto').checked&&!by('guestAutoGit').checked,'no automatic grants by default');
+  await click('guestAuto');
+  must(count('mcpAutoOn')===1&&window.mock.autoGit===false,'auto without Git');
+  must(seen('guestAuto')&&!seen('guestAllow')&&!seen('guestMode')&&by('guestAutoGit').disabled,'no manual confirmation');
+  window.mock.mcp={phase:'editing',auto:true,mode:'both',git:false};
+  document.dispatchEvent(new Event('visibilitychange'));await pause(15);
+  must(seen('indexButton')&&!seen('guestAllow')&&seen('mcpCancel'),'auto session index and edits');
+  window.mock.mcp={phase:'pairing',auto:true,reconnecting:true};
+  document.dispatchEvent(new Event('visibilitychange'));await pause(15);
+  must(by('mcpHeading').dataset.phase==='reconnecting'&&count('mcpAutoOn')===1,'reconnect without new grant');
+  await click('mcpCancel');
+  must(seen('mcpAutoOn')&&by('guestAuto').checked,'automatic search paused');
+  checkLayout();
+  await click('mcpAutoOn');
+  await click('editorTab');await click('mcpTab');
+  must(count('mcpCancel')===2&&count('mcpAutoOn')===2&&seen('mcpAutoOn'),'leave tab and stay paused');
+  await click('guestAuto');
+  must(!by('guestAuto').checked&&!seen('mcpAutoOn')&&count('mcpAutoOff')===1,'disable automatic search');
+  await click('guestAutoGit');
+  must(by('guestNotice').textContent.includes('push')&&!window.mock.autoEnabled,'Git opt-in warning');
+  await click('guestAuto');
+  must(window.mock.autoGit===true&&by('guestAutoGit').disabled,'Git explicitly allowed');
+  await click('mcpCancel');await click('mcpAutoOn');
+  must(window.mock.autoGit===true&&by('guestAutoGit').checked,'resume saved Git mode');
+  await click('guestAuto');
+  must(!by('guestAutoGit').checked&&!seen('mcpCancel'),'disabling auto revokes Git');
   checkLayout();
   for(const [mode,suffix] of [['index','Index'],['edits','Edits'],['both','Both']]){
    for(const git of [false,true]){
@@ -120,11 +180,12 @@ app.whenReady().then(async()=>{
  const view=new BrowserWindow({width:770,height:555,show:false,webPreferences:{
   contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false
  }});
- for(const platform of ['darwin','win32','linux']){
-  const script=html.replace('<script>',()=>'<script>('+mockBridge.toString()+')('+JSON.stringify(platform)+');');
+ for(const [platform,autoStart] of [['darwin'],['win32'],['linux'],['linux','saved'],['linux','delayed']]){
+  const args=JSON.stringify([platform,autoStart]);
+  const script=html.replace('<script>',()=>'<script>('+mockBridge.toString()+')(...'+args+');');
   await view.loadURL('data:text/html;charset=utf-8;base64,'+Buffer.from(script).toString('base64'));
-  await view.webContents.executeJavaScript('('+exercise.toString()+')('+JSON.stringify(platform)+')');
-  console.log('Electron renderer OK',platform)
+  await view.webContents.executeJavaScript('('+exercise.toString()+')(...'+args+')');
+  console.log('Electron renderer OK',platform,autoStart||'')
  }
  app.exit(0)
 }).catch(error=>{console.error(error);app.exit(1)});
