@@ -7,12 +7,11 @@ const {type}=require('node:os');
 const {join}=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
-const {checkedRoot,relativeParts,isSource,sourceText,openEntry,readSource}=require('./project.cjs');
+const {checkedRoot,relativeParts,isSource,sourceText,openEntry,readSource,maxSourceBytes}=require('./project.cjs');
 
-const limit=96*1024;
 const unavailable='Путь недоступен. Выбери обычный исходный файл или папку внутри проекта.';
 const changed='После просмотра файл или папка изменились. Подготовь запрос заново.';
-const oversized='Размер файла до и после изменения не должен превышать 96 КиБ.';
+const oversized='Размер исходника превышает возможности текстового движка.';
 class ChangeError extends Error {}
 function check(ok,message=unavailable){if(!ok)throw new ChangeError(message)}
 
@@ -23,7 +22,7 @@ function partsFor(path,directory=false){
 }
 function textFor(text){
   check(typeof text==='string');
-  check(Buffer.byteLength(text)<=limit,oversized);
+  check(Buffer.byteLength(text)<=maxSourceBytes,oversized);
   check(sourceText(text.replaceAll('\r\n','\n')),'Недопустимое содержимое исходного файла.');
   return text;
 }
@@ -42,13 +41,18 @@ function replaceLines(before,start,end,text,expected){
   const hash=createHash('sha256').update(before.replaceAll('\r\n','\n')).digest('hex');
   check(typeof expected==='string'&&expected.toLowerCase()===hash,
     'SHA-256 файла не совпадает. Запроси актуальную версию перед правкой.');
-  const offsets=[0];
-  for(let i=0;i<before.length;i++)if(before[i]==='\n')offsets.push(i+1);
-  if(offsets.at(-1)!==before.length)offsets.push(before.length);
-  // The final offset also permits insertion after the last physical line.
-  check(Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=1&&
-    end>=start-1&&end<offsets.length,'Проверь диапазон строк.');
-  const from=offsets[start-1],to=offsets[end];
+  // Locate just the requested range, without retaining an offset per line.
+  const rangeError='Проверь диапазон строк.';
+  check(Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=1&&end>=start-1,rangeError);
+  const next=offset=>{
+    check(offset<before.length,rangeError);
+    const lf=before.indexOf('\n',offset);
+    return lf===-1?before.length:lf+1;
+  };
+  let from=0;
+  for(let n=1;n<start;n++)from=next(from);
+  let to=from;
+  for(let n=start;n<=end;n++)to=next(to);
   let block=textFor(text).replaceAll('\r\n','\n');
   if(block){
     if(from>0&&before[from-1]!=='\n')block='\n'+block;
@@ -139,7 +143,7 @@ async function inspect(folder,source,destination,directory,creating,rootId,visit
         try{check(!await dir.read(),'Удалить можно только пустую папку.')}
         finally{await dir.close()}
       }else{
-        check(entry.stat.size<=limit,oversized);
+        check(entry.stat.size<=maxSourceBytes,oversized);
         before=await readSource(entry,true);
       }
     }
@@ -150,14 +154,10 @@ async function inspect(folder,source,destination,directory,creating,rootId,visit
   }finally{await Promise.all(pins.map(node=>node.fd.close()))}
 }
 
-// Never prune existing backups. Each request can add one version of at most
-// 96 KiB, and the total number of versions is bounded even for empty sources.
-async function checkCapacity(trash,maximum){
-  let count=0;
-  for await(const entry of await fs.opendir(trash.anchor)){
+// Keep existing versions until the user removes them. Never traverse links.
+async function checkTrash(trash){
+  for await(const entry of await fs.opendir(trash.anchor))
     check(!entry.isSymbolicLink(),backupError);
-    check(++count<=maximum,'В .buffer512-trash уже 256 копий. Освободи место на Ubuntu.');
-  }
 }
 
 // Keep the backup pinned alongside the approved source until the final
@@ -173,10 +173,9 @@ async function saveOriginal({root,pin,recheck,snapshot},parts){
   }
   try{
     const trash=await newDir(root,trashName,true);
-    await checkCapacity(trash,255);
+    await checkTrash(trash);
     const stamp=new Date().toISOString().replaceAll(':','-')+'-'+randomUUID();
     let parent=await newDir(trash,stamp);
-    await checkCapacity(trash,256);
     for(const name of parts.slice(0,-1))parent=await newDir(parent,name);
     const leaf=parts.at(-1),file=join(parent.anchor,leaf),pending=join(parent.anchor,'.pending');
     await recheck();
@@ -317,7 +316,7 @@ async function prepareChange(root,name,args,options){
         throw Error('Не удалось применить изменение. Проверь путь и права доступа, затем повтори просмотр.');
       }
     }
-    return Object.freeze({preview:sessionOnly?'':preview(name,path,newPath,approved.before,after),apply});
+    return Object.freeze({preview:recoverable?'':preview(name,path,newPath,approved.before,after),apply});
   }catch(e){
     if(e instanceof ChangeError)throw e;
     throw Error(unavailable);
@@ -361,7 +360,7 @@ async function applyEditBatch(root,changes,{rootId,signal}={}){
   }
   try{
     check(typeof rootId==='string'&&rootId&&checkedRoot(root)===root);
-    check(Array.isArray(changes)&&changes.length<=64,'За одну операцию можно изменить до 64 файлов.');
+    check(Array.isArray(changes));
     const paths=new Set(),pending=[];
     for(const {state,content,mode:requested} of changes){
       check(!paths.has(state.path),'Путь повторяется в наборе изменений.');

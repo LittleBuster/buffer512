@@ -1,6 +1,7 @@
 'use strict';
 // Lexical C/C++ outline. No compiler, macro expansion, include resolution or
 // project code runs here. Positions refer to physical lines in the input.
+const {getHeapStatistics}=require('node:v8');
 const keywords=new Set((
   'alignas alignof asm auto bool break case catch char char8_t char16_t char32_t class const consteval '+
   'constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double '+
@@ -39,6 +40,10 @@ function lex(source,out,onIdentifier){
   // macros whose replacement text may contain unbalanced braces.
   const re=/[ \t\f\v]+|\\\n|\n|\/\*[\s\S]*?(?:\*\/|$)|\/\/(?:\\\n|[^\n])*|(?:u8?|U|L)?R"([^\s()\\]{0,16})\(|(?:u8?|U|L)?"(?:\\[\s\S]|[^"\\\n])*"?|(?:u8?|U|L)?'(?:\\[\s\S]|[^'\\\n])*'?|[a-zA-Z_$][\w$]*|(?:\d|\.\d)[\w.$']*|./g;
   const words=[],stack=[],seen=new Set();
+  // Dense generated code can create far more live objects than a much
+  // longer source full of comments. Budget per token for the token object,
+  // spelling, references, derived symbols and working space on this runtime.
+  const capacity=Math.floor(Math.min(getHeapStatistics().total_available_size,process.availableMemory()||Infinity)/512);
   let line=1,first=true,directive,refLine=0,count=0,previousEnd=0;
   function reference(value){
     if(line!==refLine){seen.clear();refLine=line}
@@ -50,6 +55,7 @@ function lex(source,out,onIdentifier){
     if(!directive)return;
     const tokens=directive;
     directive=null;
+    if(onIdentifier)return;
     const [{line:start},op,arg]=tokens;
     if(!arg)return;
     if(op.value==='include'){
@@ -62,7 +68,6 @@ function lex(source,out,onIdentifier){
         const close=tokens.findIndex(t=>t.value===')');
         if(close>=0)end=close+1;
       }
-      if(out.symbols.length>=32768)oversized();
       out.symbols.push({name:arg.value,kind:'macro',line:start,end:line,signature:signature(tokens,0,end)});
     }
   }
@@ -78,7 +83,7 @@ function lex(source,out,onIdentifier){
       continue;
     }
     if(/^[ \t\v\f]/.test(value))continue;
-    if(++count>250000)oversized();
+    if(++count>capacity)oversized();
     const at=line;
     let header=false;
     if(first&&value==='#')directive=[];
@@ -104,9 +109,14 @@ function lex(source,out,onIdentifier){
     }
     const token={value,line:at,space:match.index!==previousEnd,close:-1};
     previousEnd=re.lastIndex;
-    if(onIdentifier&&!header&&identifier.test(value)&&!keywords.has(value)&&
-       (!directive||(directive.length>=2&&!['include','include_next','import','pragma','line','error','warning'].includes(directive[1].value))))
-      onIdentifier(value,at,match.index);
+    if(onIdentifier){
+      if(!header&&identifier.test(value)&&!keywords.has(value)&&
+         (!directive||(directive.length>=2&&!['include','include_next','import','pragma','line','error','warning'].includes(directive[1].value))))
+        onIdentifier(value,at,match.index);
+      // Identifier-only requests don't need a second list of all C tokens.
+      if(directive&&directive.length<3)directive.push(token);
+      continue;
+    }
     if(directive){
       if(header)token.header=true;
       if(directive.length>=2&&directive[1].value!=='include')reference(value);
@@ -124,13 +134,11 @@ function lex(source,out,onIdentifier){
 
 function parseSource(source){
   if(typeof source!=='string')throw new TypeError('Нужен исходный текст C/C++.');
-  if(source.length>1048576||Buffer.byteLength(source)>1048576)oversized();
   const out={symbols:[],includes:[],calls:[],references:[]};
   const words=lex(source.replace(/\r\n?/g,'\n'),out);
   const value=i=>words[i]?.value;
   function add(name,kind,start,end,text){
     if(!nameOf(name))return;
-    if(out.symbols.length>=32768)oversized();
     out.symbols.push({name,kind,line:words[start].line,end:words[end].line,signature:text.slice(0,240)});
   }
   function calls(caller,start,end){
@@ -240,10 +248,10 @@ function parseSource(source){
 // Keep exact offsets into the original UTF-16 string, even with CRLF, so
 // callers can rewrite identifier tokens without touching literals or trivia.
 function identifierTokens(source){
-  if(typeof source!=='string'||source.length>1048576||Buffer.byteLength(source)>1048576)oversized();
+  if(typeof source!=='string')throw new TypeError('Нужен исходный текст C/C++.');
   const result=[],normalized=source.replaceAll('\r\n','\n');
   let extra=0,next=source.indexOf('\r\n');
-  lex(normalized,{symbols:[],includes:[],references:[]},(value,line,index)=>{
+  lex(normalized,null,(value,line,index)=>{
     while(next!==-1&&next<index+extra){extra++;next=source.indexOf('\r\n',next+2)}
     const position=index+extra;
     if(/[\p{ID_Continue}$]$/u.test(source.slice(Math.max(0,position-2),position))||

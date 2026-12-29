@@ -3,7 +3,7 @@ const fs=require('node:fs/promises');
 const {O_NOFOLLOW,O_RDONLY,O_NONBLOCK}=require('node:fs').constants;
 const linux=require('node:os').type()==='Linux';
 const {posix:path}=require('node:path');
-const {relativeParts,readSource}=require('./project.cjs');
+const {relativeParts,readSource,maxSourceBytes}=require('./project.cjs');
 const {parseSource,identifierTokens}=require('./c-outline.cjs');
 const {directives,expand,preprocess}=require('./analysis-pp.cjs');
 const {clangd}=require('./analysis-clangd.cjs');
@@ -18,12 +18,12 @@ async function kernelConfig(ctx,file='.config'){
     if(!dir.dir)throw Error(unavailable);
     const target=path.join(dir.anchor,'.config');
     const before=await fs.lstat(target);
-    if(!before.isFile()||before.nlink!==1||before.size>1048576||before.dev!==dir.stat.dev)throw Error(unavailable);
+    if(!before.isFile()||before.nlink!==1||before.size>maxSourceBytes||before.dev!==dir.stat.dev)throw Error(unavailable);
     const fd=await fs.open(target,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
     try{
       const stat=await fd.stat();
       if(stat.ino!==before.ino||stat.dev!==before.dev||stat.nlink!==1||!stat.isFile()||
-          stat.size>1048576||await fs.realpath(target)!==path.join(dir.absolute,'.config'))throw Error(unavailable);
+          stat.size>maxSourceBytes||await fs.realpath(target)!==path.join(dir.absolute,'.config'))throw Error(unavailable);
       return await readSource({stat,fd,anchor:linux?'/proc/self/fd/'+fd.fd:target});
     }finally{await fd.close()}
   }).catch(()=>null);
@@ -111,18 +111,20 @@ function includeGraph({db,page,check},args){
 async function sources({db,file,check},main){
   const files=new Map(),queue=new Set([main]);
   const resolve=includeResolver(db);
-  let remaining=4*1024*1024,partial=false,edges=0;
+  // Keep the main file and its local headers within the runtime's memory
+  // budget. The main file must never silently disappear from the analysis.
+  let remaining=Math.floor(require('node:v8').getHeapStatistics().total_available_size/16);
+  let partial=false,edges=0;
   for(const name of queue){
     check();
-    if(files.size>=96){partial=true;break}
     const src=await file(name).catch(()=>null);
     if(!src){if(name===main)throw Error(unavailable);partial=true;continue}
-    if(src.bytes>remaining){partial=true;continue}
+    if(name!==main&&src.bytes>remaining){partial=true;continue}
     remaining-=src.bytes;
     const includes=[];
     for(const {line,path:target} of parseSource(src.text).includes){
       const resolved=++edges<=2048?resolve(name,target):null;
-      if(resolved&&queue.size<256)queue.add(resolved);
+      if(resolved)queue.add(resolved);
       if(!resolved||!queue.has(resolved))partial=true;
       includes.push({line,resolved});
     }
@@ -183,14 +185,15 @@ function coordinates(text,positions){
 }
 async function structUsage({db,check,file,page},args){
   const candidates=db.prepare('SELECT DISTINCT f.path FROM uses t JOIN files f ON f.id=t.file WHERE t.name=?'+
-    (args.path?' AND f.path=?':'')+' ORDER BY f.path LIMIT 4097').all(args.field??args.symbol,...(args.path?[args.path]:[]));
+    (args.path?' AND f.path=?':'')+' ORDER BY f.path').all(args.field??args.symbol,...(args.path?[args.path]:[]));
   const items=[];
-  let skip=args.offset??0,remaining=16*1024*1024,partial=candidates.length>4096;
-  outer:for(const {path} of candidates.slice(0,4096)){
+  const deadline=performance.now()+90000;
+  let skip=args.offset??0,partial=false;
+  outer:for(const {path} of candidates){
     check();
     const src=await file(path).catch(()=>null);
     if(!src){partial=true;continue}
-    if((remaining-=src.bytes)<0){partial=true;break}
+    if(performance.now()>=deadline){partial=true;break}
     const {text}=src;
     const tokens=coordinates(text,identifierTokens(text));
     const variables=new Set();

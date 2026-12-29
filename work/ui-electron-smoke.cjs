@@ -28,12 +28,16 @@ function mockBridge(platform,autoStart){
    mock.autoEnabled=mock.autoGit=false;
    mock.mcp={phase:'idle'}
   }
-  if(action==='mcpAutoOn'){
+  if(action==='mcpAutoOn'||action==='mcpFullAccess'){
    mock.autoEnabled=true;
-   mock.autoGit=msg.git;
+   mock.autoGit=action==='mcpFullAccess'||msg.git;
    mock.savedFolder=mock.folder;
    mock.mcp={phase:'pairing',auto:true}
   }
+  if(mock.autoEnabled&&!mock.studio)mock.studio={active:'a',folders:[{id:'a',path:mock.folder,git:mock.autoGit}]};
+  if(!mock.autoEnabled)delete mock.studio;
+  if(action==='mcpAddFolder')mock.studio.folders.push({id:'b',path:'/tmp/<b>second</b>',git:msg.git});
+  if(action==='mcpRemoveFolder')mock.studio.folders=mock.studio.folders.filter(row=>row.id!==msg.folderId);
   if(action==='mcpStartEdits')mock.mcp={phase:'confirmEdits',message:'Сверь код',request:'Код сверки 12345678'};
   if(action.startsWith('mcpEnable')){
    const mode=action.slice(9).replace(/Git$/,'').toLowerCase();
@@ -49,7 +53,7 @@ function mockBridge(platform,autoStart){
   if(action==='mcpListenChange')mock.mcp={phase:'reviewChange',request:'edit',preview:'diff'};
   if(['mcpApplyChange','mcpApprove','mcpShare','mcpDecline'].includes(action))mock.mcp={phase:'done'};
   const {folder,savedFolder,autoEnabled,autoGit}=mock;
-  const reply={seq,mcp:{...mock.mcp,log:mock.log},folder,savedFolder,autoEnabled,autoGit};
+  const reply={seq,mcp:{...mock.mcp,log:mock.log},folder,savedFolder,autoEnabled,autoGit,studio:mock.studio};
   if(autoStart==='delayed'&&action==='mcpState'&&!mock.releaseFirst)
    await new Promise(resolve=>{mock.releaseFirst=resolve});
   return reply
@@ -90,7 +94,7 @@ async function exercise(platform,autoStart){
    must(!count('mcpAutoOn')&&!count('mcpStartEdits'),'polling never starts sessions');
    return
   }
-  must(by('mcpStartEdits').disabled,'folder required');
+  must(by('mcpStartEdits').disabled&&!seen('mcpFullAccess'),'folder required');
   must(by('guestAuto').disabled&&by('guestAutoGit').disabled,'auto requires folder');
   await click('mcpChooseFolder');
   must(!by('guestFolder').children.length&&by('guestRemember').checked,'folder text');
@@ -98,6 +102,27 @@ async function exercise(platform,autoStart){
   await click('guestAuto');
   must(count('mcpAutoOn')===1&&window.mock.autoGit===false,'auto without Git');
   must(seen('guestAuto')&&!seen('guestAllow')&&!seen('guestMode')&&by('guestAutoGit').disabled,'no manual confirmation');
+  await click('studioButton');
+  must(!by('studioGit').checked&&by('studioList').children.length===1,'first auto folder included');
+  await click('studioGit');
+  await click('mcpAddFolder');
+  const rows=by('studioList').children;
+  must(rows.length===2&&!by('studioGit').checked&&window.mock.studio.folders[1].git,'explicit Git for one new folder');
+  must(!rows[1].querySelector('b')&&rows[1].textContent.includes('<b>second</b>'),'untrusted folder rendered as text');
+  must(by('studioDialog').scrollWidth<=by('studioDialog').clientWidth,'folder dialog fits');
+  const old=window.mock.folder;
+  window.mock.studio.active='b';
+  window.mock.folder=window.mock.savedFolder=window.mock.studio.folders[1].path;
+  window.mock.autoGit=true;
+  document.dispatchEvent(new Event('visibilitychange'));await pause(15);
+  must(rows[1].hasAttribute('aria-current')&&by('guestAutoGit').checked&&by('guestFolder').textContent===window.mock.folder,'render active Studio folder');
+  window.mock.studio.active='a';
+  window.mock.folder=window.mock.savedFolder=old;
+  window.mock.autoGit=false;
+  document.dispatchEvent(new Event('visibilitychange'));await pause(15);
+  rows[1].querySelector('button').click();await pause(15);
+  must(rows.length===1&&count('mcpRemoveFolder')===1,'revoke other folder');
+  await click('studioClose');
   window.mock.mcp={phase:'editing',auto:true,mode:'both',git:false};
   document.dispatchEvent(new Event('visibilitychange'));await pause(15);
   must(seen('indexButton')&&!seen('guestAllow')&&seen('mcpCancel'),'auto session index and edits');
@@ -112,6 +137,7 @@ async function exercise(platform,autoStart){
   must(count('mcpCancel')===2&&count('mcpAutoOn')===2&&seen('mcpAutoOn'),'leave tab and stay paused');
   await click('guestAuto');
   must(!by('guestAuto').checked&&!seen('mcpAutoOn')&&count('mcpAutoOff')===1,'disable automatic search');
+  must(!seen('studioButton'),'Studio folder list disabled');
   await click('guestAutoGit');
   must(by('guestNotice').textContent.includes('push')&&!window.mock.autoEnabled,'Git opt-in warning');
   await click('guestAuto');
@@ -120,6 +146,11 @@ async function exercise(platform,autoStart){
   must(window.mock.autoGit===true&&by('guestAutoGit').checked,'resume saved Git mode');
   await click('guestAuto');
   must(!by('guestAutoGit').checked&&!seen('mcpCancel'),'disabling auto revokes Git');
+  checkLayout();
+  await click('mcpFullAccess');
+  must(window.mock.autoGit&&by('guestAuto').checked&&by('guestAutoGit').checked,'one-click full access');
+  must(!seen('guestAllow')&&!seen('mcpFullAccess')&&seen('mcpCancel'),'no follow-up dialog');
+  await click('guestAuto');
   checkLayout();
   for(const [mode,suffix] of [['index','Index'],['edits','Edits'],['both','Both']]){
    for(const git of [false,true]){

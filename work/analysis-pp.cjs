@@ -161,12 +161,16 @@ const and=(a,b)=>a===false||b===false?false:a==null||b==null?null:true;
 function preprocess(files,main,config){
   const macros=new Map([...config].map(([key,body])=>[key,{body,params:null}]));
   const stack=new Set(),once=new Set(),items=[];
-  let unresolved=0,visits=0,remaining=8*1024*1024;
+  // Budget repeated expansion of the same header independently of the size
+  // of the translation unit. Each source can be read once without penalty.
+  const seen=new Set();
+  let unresolved=0,visits=0,remaining=Math.floor(require('node:v8').getHeapStatistics().total_available_size/16);
   function visit(path){
     if(once.has(path))return;
     if(!files.has(path)||stack.has(path)||++visits>256){unresolved++;return}
     const current=files.get(path);
-    if((remaining-=current.text.length)<0){unresolved++;return}
+    if(seen.has(path)&&(remaining-=current.text.length)<0){unresolved++;return}
+    seen.add(path);
     stack.add(path);
     const includes=new Map(current.includes.map(d=>[d.line,d.resolved]));
     const nesting=[];

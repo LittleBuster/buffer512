@@ -13,6 +13,12 @@ function makeBoard(clipboard,platform){
     async write(text,signal){
       signal?.throwIfAborted();
       await clipboard.writeText(text);
+    },
+    // The worker may have waited in the IPC queue since checking the frame.
+    async writeIfCurrent(expected,text,signal){
+      if(await this.read(Buffer.byteLength(expected),signal)!==expected)return false;
+      await this.write(text,signal);
+      return true;
     }
   };
 }

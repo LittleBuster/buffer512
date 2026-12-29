@@ -83,14 +83,14 @@ test('MCP rejects unknown tools, invalid requests and notifications without invo
   assert.deepEqual(messages.map(x=>x.error.code),[-32600,-32600,...Array(7).fill(-32602)]);
 });
 
-test('MCP rejects malformed, non-UTF8 and oversized frames and resumes on the next line',t=>{
+test('MCP rejects malformed and non-UTF8 frames and resumes across the former 64 KiB boundary',t=>{
   const {start,input,write,messages}=session(t);
   start();
   input.write('{\n');
   input.write(Buffer.of(34,255,34,10));
   input.write(Buffer.alloc(65536,32));
   write(request(3,'ping'),request(4,'ping'));
-  assert.deepEqual(messages.map(m=>m.error?.code??m.id),[-32700,-32700,-32600,4]);
+  assert.deepEqual(messages.map(m=>m.error?.code??m.id),[-32700,-32700,3,4]);
   assert.deepEqual(messages[3].result,{});
 });
 
@@ -136,4 +136,16 @@ test('MCP aborts an in-flight call on EOF and on a closed output stream',async t
     assert.equal(signal.aborted,true);
     assert.deepEqual(channel.messages,[]);
   }
+});
+
+test('MCP grows the stdio frame across chunks and UTF-8 boundaries without losing subsequent messages',async t=>{
+  const content='🚀'.repeat(70000);
+  const {start,input,write,messages}=session(t,(_name,args)=>String(args.path===content));
+  start();
+  const frame=Buffer.from(JSON.stringify(request(12,'tools/call',{name:'read_file',arguments:{path:content}}))+'\n');
+  for(let i=0;i<frame.length;i+=4351)input.write(frame.subarray(i,i+4351));
+  await nextTick();
+  write(request(13,'ping'));
+  assert.equal(messages[0].result.content[0].text,'true');
+  assert.equal(messages[1].id,13);
 });

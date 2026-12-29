@@ -30,6 +30,7 @@ function makeNativeClipboard(emit,backend,timeout=3000) {
       function cancel(){finish(signal.reason)}
       function receive(msg){
         if(!msg.ok)return finish(Error('Нет доступа к буферу обмена.'));
+        if(options.expected!==undefined)return finish(null,msg.written===true);
         finish(null,read&&typeof msg.text==='string'&&Buffer.byteLength(msg.text)<=options.limit?msg.text:'');
       }
       function arm(){
@@ -67,6 +68,7 @@ function makeNativeClipboard(emit,backend,timeout=3000) {
   }
   return {backend,read:(limit,signal,onDelay,budget)=>operation('read',{limit},signal,onDelay,budget),
     write:(text,signal,onDelay,budget)=>operation('write',{text},signal,onDelay,budget),
+    writeIfCurrent:(expected,text,signal,onDelay,budget)=>operation('write',{expected,text},signal,onDelay,budget),
     respond(msg){
       reads.delete(msg.id);
       requests.get(msg.id)?.(msg);

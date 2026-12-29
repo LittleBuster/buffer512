@@ -5,11 +5,12 @@ const {join,isAbsolute} = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {createActivity,sessionDirectory,privateFile,readPrivate} = require('../work/mcp-activity.cjs');
 const {createIndexMonitor} = require('../work/index-monitor.cjs');
+const {maxMessageBytes}=require('../work/text-capacity.cjs');
 const {validateSnapshot} = require('../work/project.cjs');
 const {macServices} = require('./mac-services.cjs');
 
 const project = {
-  file:'project.b512', prefix:'B512/project/1\n', limit:200000,
+  file:'project.b512', prefix:'B512/project/1\n', limit:maxMessageBytes,
   check(value) {
     if(!value || value.v!==1 || !Number.isSafeInteger(value.created) || value.created<1 ||
        Object.keys(value).length!==3) throw Error();

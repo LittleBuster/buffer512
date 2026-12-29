@@ -130,7 +130,7 @@ test('tampered start digest fails closed without final ACK or output',async t=>{
 
 test('invalid input refused before any writes',async t=>{
   const {apps:[app],frames}=link(t);
-  for(const bad of ['',null,'broken\uD800','\0','я'.repeat(LIMIT/2+1)]){
+  for(const bad of ['',null,'broken\uD800','\0']){
     const res=await app({action:'send',text:bad});
     assert.ok(res.error);
     assert.equal(res.phase,'idle');
@@ -174,10 +174,19 @@ test('interrupted second fragment never exposes a partial message',async t=>{
   assert.equal(recv.text,'');
 });
 
-test('exact UTF-8 byte limit round-trips, lower advertised bound and digest changes rejected',()=>{
-  const data='🚀'.repeat(LIMIT/4);
+test('multi-megabyte UTF-8 round-trips, malformed lengths and digest changes rejected',()=>{
+  const bytes=2*1024*1024;
+  const data='🚀'.repeat(bytes/4);
   const {chunks}=encode(data);
-  assert.equal(decode(chunks,LIMIT,hash(data)),data);
-  assert.throws(()=>decode(chunks,LIMIT-1,hash(data)));
-  assert.throws(()=>decode(chunks,LIMIT,hash('other')));
+  assert.equal(decode(chunks,bytes,hash(data)),data);
+  assert.throws(()=>decode(chunks,bytes-1,hash(data)));
+  assert.throws(()=>decode(chunks,bytes,hash('other')));
+});
+
+test('an oversized inflation length is ignored without allocating the advertised amount',async t=>{
+  const data='проба';
+  const {apps}=link(t,{shared:true,transform:line=>[line]});
+  const m=encode(data);
+  assert.throws(()=>decode(m.chunks,LIMIT+1,hash(data)));
+  verified(await transfer(apps,'🎯'.repeat(260000)),'🎯'.repeat(260000));
 });

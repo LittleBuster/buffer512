@@ -53,7 +53,7 @@ test('all seven edit contracts are explicit and reject invalid metadata, paths a
     ['multi_edit',{edits:[edit('main.c','before','before')]}],
     ['multi_edit',{edits:[edit('main.c','before','\u0000')]}],
     ['multi_edit',{edits:[edit('.secret.c')]}],
-    ['multi_edit',{edits:Array(65).fill(edit('a.h'))}],
+    ['multi_edit',{edits:[]}],
     ['rename_symbol',{...rename,new_name:'not valid'}],
     ['rename_symbol',{...rename,paths:['../escape.c']}],
     ['rename_symbol',{...rename,old_name:'scan'}],
@@ -62,12 +62,40 @@ test('all seven edit contracts are explicit and reject invalid metadata, paths a
     ['checkpoint',{list:true,paths:['a.c']}],
     ['restore_file',{path:'a.h',version:'../../other'}],
     ['restore_file',{path:'a.h',list:true,version:'v1'}],
-    ['apply_patch',{patch:'x'.repeat(61441)}],
+    ['apply_patch',{patch:''}],
     ['apply_patch',{patch:patch('main.c'),dry_run:'false'}],
     ['apply_patch',{patch:patch('main.c'),expected_plan:'bad'}],
     ['rollback',{checkpoint_id:'../checkpoint'}],
     ['run_shell',{}]
   ])assert.throws(()=>validateAdvancedEdit(name,args));
+});
+
+test('a tiny patch edits and restores a 109 KiB source without transmitting its contents',async t=>{
+  const path='osapi_crash.c',prefix='/* padding */\r\n'.repeat(7000);
+  const line='int x=0;\r\n',tail=' '.repeat(109*1024-prefix.length-line.length-1)+'x';
+  const before=prefix+line+tail;
+  assert.equal(Buffer.byteLength(before),109*1024);
+  const {call,read}=await setup(t,{[path]:before});
+  const diff=patch(path,'int x=0;','int x=1;').replace('@@ -1 +1 @@','@@ -7001 +7001 @@');
+  assert.ok(Buffer.byteLength(diff)<100);
+  const preview=await call('apply_patch',{patch:diff,dry_run:true});
+  const result=await call('apply_patch',{patch:diff,expected_plan:preview.plan});
+  assert.deepEqual(result.changedPaths,[path]);
+  assert.equal(await read(path),prefix+'int x=1;\r\n'+tail);
+  await call('restore_file',{path,version:result.versions[path]});
+  assert.equal(await read(path),before);
+});
+
+test('large patch fragments, long replacements and more than 64 changes are accepted',async t=>{
+  const paths=Array.from({length:65},(_,i)=>'file'+i+'.c');
+  const {call,read}=await setup(t,Object.fromEntries(paths.map(path=>[path,'old\n'])));
+  const block='x'.repeat(70*1024);
+  const changes=paths.map((path,i)=>patch(path,'old',i?'new':block)).join('');
+  assert.equal((await call('apply_patch',{patch:changes})).count,paths.length);
+  assert.equal(await read(paths[0]),block+'\n');
+  const edits=paths.map((path,i)=>edit(path,i?'new':block,'final'));
+  assert.equal((await call('multi_edit',{edits})).count,paths.length);
+  for(const path of paths)assert.equal(await read(path),'final\n');
 });
 
 test('multi_edit chains literal fragments per file, preserves CRLF and validates only the original hashes',async t=>{
@@ -175,8 +203,17 @@ test('project-wide rename previews by default and changes only C/C++ identifiers
   assert.equal(await read('src/device.c'),before.replace('int probe','int scan'));
 });
 
-test('format_code invokes the installed formatter without reading project format files',async t=>{
-  const {call,read}=await setup(t,{'main.c':'int main(){return 0;}\r\n','.clang-format':'NotAnOption: 1'});
+test('project-wide rename includes source files larger than 1 MiB',async t=>{
+  const prefix='/*'+'x'.repeat(1024*1024)+'*/\n';
+  const {call,read}=await setup(t,{'large.c':prefix+'int probe;\n'});
+  const result=await call('rename_symbol',{...rename,dry_run:false});
+  assert.equal(result.replacements,1);
+  assert.equal(await read('large.c'),prefix+'int scan;\n');
+});
+
+test('format_code supports large output without reading project format files',async t=>{
+  const prefix='// Example of a comment in the original file.\r\n'.repeat(2400);
+  const {call,read}=await setup(t,{'main.c':prefix+'int main(){return 0;}\r\n','.clang-format':'NotAnOption: 1'});
   const args={path:'main.c',style:'LLVM'};
   await assert.rejects(call('format_code',{...args,expected_sha256:'0'.repeat(64)}),/изменились/);
   try{
@@ -186,7 +223,7 @@ test('format_code invokes the installed formatter without reading project format
     t.diagnostic('clang-format is not installed and returned the expected availability error');
     return;
   }
-  assert.equal(await read('main.c'),'int main() { return 0; }\r\n');
+  assert.equal(await read('main.c'),prefix+'int main() { return 0; }\r\n');
   assert.equal((await call('format_code',args)).count,0);
 });
 
@@ -203,6 +240,26 @@ test('restore_file lists versions and restores an exact backup produced by a leg
   await call('restore_file',{path:'src/file.c'});
   assert.equal(await read('src/file.c'),'latest');
 });
+test('a long version history only shortens the list, retaining explicit access to older copies',async t=>{
+  const path='many.c';
+  const {at,read,call}=await setup(t,{[path]:'before'});
+  const {versions}=await call('multi_edit',{edits:[edit(path)]});
+  const first=versions[path];
+  const trash=at('.buffer512-trash');
+  await fs.utimes(join(trash,first,path),1,1);
+  for(let i=0;i<450;i++){
+    const dir=join(trash,first.slice(0,-12)+String(i).padStart(12,'0'));
+    await fs.mkdir(dir,{mode:0o700});
+    await fs.writeFile(join(dir,path),'later',{mode:0o600});
+  }
+  const list=await call('restore_file',{path,list:true});
+  assert.equal(list.truncated,true);
+  assert.ok(list.versions.length>256);
+  assert.ok(!list.versions.includes(first));
+  await call('restore_file',{path,version:first});
+  assert.equal(await read(path),'before');
+});
+
 test('checkpoint captures absent paths and executable bits, rollback previews and guards against intervening edits',async t=>{
   const {at,read,call}=await setup(t,{'a.c':'initial\r\n','b.h':'int y;\n'});
   await fs.chmod(at('a.c'),0o751);
@@ -227,6 +284,28 @@ test('checkpoint captures absent paths and executable bits, rollback previews an
   assert.equal((await call('rollback',{checkpoint_id})).count,0);
   await fs.writeFile(name,'{}');
   await assert.rejects(call('rollback',{checkpoint_id}),/повреждена/);
+});
+
+test('a checkpoint over 6 MiB and 64 paths can be listed, reviewed and rolled back exactly',async t=>{
+  const path='large.c',before='/*'+'x'.repeat(6*1024*1024)+'*/\r\nint x;\r\n';
+  const {call,at,read}=await setup(t,{[path]:before});
+  const paths=[path,...Array.from({length:64},(_,i)=>'future'+i+'.c')];
+  const {checkpoint_id}=await call('checkpoint',{paths});
+  const list=await call('checkpoint',{list:true});
+  assert.equal(list.checkpoints[0].files,paths.length);
+  assert.equal(list.checkpoints[0].checkpoint_id,checkpoint_id);
+  await fs.writeFile(at(path),'temporary');
+  const preview=await call('rollback',{checkpoint_id});
+  assert.equal(preview.count,1);
+  const result=await call('rollback',{checkpoint_id,dry_run:false,expected_plan:preview.plan});
+  assert.deepEqual(result.changedPaths,[path]);
+  assert.equal(digest(await read(path)),digest(before));
+});
+
+test('more than 32 checkpoints can be created and listed',async t=>{
+  const {call}=await setup(t,{'a.c':'before'});
+  for(let i=0;i<33;i++)await call('checkpoint',{paths:['a.c']});
+  assert.equal((await call('checkpoint',{list:true})).checkpoints.length,33);
 });
 
 test('checkpoint list discloses only ID, timestamp and file count of valid local checkpoints',async t=>{
@@ -296,11 +375,10 @@ test('compensation cannot overwrite an unrelated concurrent edit',async t=>{
   assert.equal(await read('b.c'),'before');
 });
 
-test('refuse missing root identity, hard links and oversized writes; cancel after first write reverses it',async t=>{
-  const {call,at,read,home}=await setup(t,{'a.c':'before','b.c':'before','large.c':'x'.repeat(96*1024)+'before'});
+test('refuse missing root identity and hard links; cancel after first write reverses it',async t=>{
+  const {call,at,read,home}=await setup(t,{'a.c':'before','b.c':'before'});
   const args={edits:[edit('a.c'),edit('b.c')]};
   await assert.rejects(call('multi_edit',args,{rootId:'wrong'}),EditError);
-  await assert.rejects(call('multi_edit',{edits:[edit('large.c')]}),/96 КиБ/);
   await fs.link(at('b.c'),join(home,'link'));
   await assert.rejects(call('multi_edit',args),EditError);
   await fs.unlink(join(home,'link'));

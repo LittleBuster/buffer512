@@ -1,9 +1,10 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
-const {createApp,transferTimeout}=require('./protocol.cjs');
+const {createApp,transferTimeout,LIMIT}=require('./protocol.cjs');
 const {validate}=require('./mcp-tools.cjs');
 const {answerIndex}=require('./index-monitor.cjs');
+const {answerSpeed,speedLimit}=require('./speed-probe.cjs');
 const {describe}=require('./mcp-activity.cjs');
 
 const ready=/^B512 READY ([-_A-Za-z0-9]{16})$/;
@@ -32,8 +33,15 @@ function channel(board,tag,id,signal,ctx){
   return {
     backend:board.backend,
     async read(){
-      const line=(await board.read(512,signal,onDelay,mcpTimeout)).trim();
+      const probing=waiting&&tag==='W512'&&ctx.publicKey;
+      const raw=await board.read(probing?speedLimit(ctx):512,signal,onDelay,mcpTimeout);
       signal.throwIfAborted();
+      if(probing&&raw.startsWith('B512 SPEED? ')){
+        await answerSpeed(ctx,raw,onDelay,mcpTimeout).catch(()=>{});
+        return '';
+      }
+      if(Buffer.byteLength(raw)>512)return '';
+      const line=raw.trim();
       if(line==='B512 STOP '+id)throw Error('Запрос отменён на другом компьютере.');
       // Only a locally armed auto listener handles discovery. Never interrupt
       // a packet, an operation, or delivery of its receipt to replace a peer.
@@ -78,7 +86,7 @@ async function exchange(ctx,tag,sendText){
       if(profile)for(const d of [profile.up,profile.down])d.packet=Math.min(512,d.packet);
       return profile;
     }},
-    receiveLimit:tag==='Q512'?maxRequest:tag==='W512'?65536:tag==='I512'?32768:['E512','R512'].includes(tag)?512:
+    receiveLimit:tag==='Q512'?maxRequest:tag==='W512'||(tag==='J512'&&ctx.op==='share')?LIMIT:tag==='I512'?32768:['E512','R512'].includes(tag)?512:
       (tag==='H512'||tag==='K512'||(tag==='J512'&&ctx.op==='check'))?512:200000
   });
   signal.throwIfAborted();
@@ -102,7 +110,8 @@ async function exchange(ctx,tag,sendText){
 async function stop(ctx){
   if(ctx?.id && (ctx.connected||ctx.platform==='linux')){
     try{
-      const current=await ctx.board.read(512);
+      const current=await ctx.board.read(Math.max(512,ctx.probeFrame?.length??0));
+      if(Buffer.byteLength(current)>512&&current!==ctx.probeFrame)return;
       if((ctx.probeFrame&&current===ctx.probeFrame)||current==='B512 READY '+ctx.id || (ctx.invitation && current===ctx.invitation) ||
         (ctx.connected&&(ctx.op==='change'?/^[WRI]512 /:ctx.op?/^[HJK]512 /:/^[QP]512 /).test(current)))
         await ctx.board.write('B512 STOP '+ctx.id);

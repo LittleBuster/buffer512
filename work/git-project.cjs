@@ -6,7 +6,7 @@ const {join}=require('node:path');
 const {spawn}=require('node:child_process');
 const {isDeepStrictEqual}=require('node:util');
 const {projectIdentity,readEditState,applyEditBatch,ChangeError}=require('./project-change.cjs');
-const {relativeParts,isSource,sourceText,openEntry,readSource}=require('./project.cjs');
+const {relativeParts,isSource,sourceText,openEntry,readSource,maxSourceBytes}=require('./project.cjs');
 const {validateGit}=require('./git-tools.cjs');
 
 class GitError extends Error {}
@@ -21,6 +21,7 @@ const mergeConflict='Слияние остановлено. Проверь git_r
 const noBranch='Нужна активная локальная ветка.';
 const remoteError='Проверь SSH-доступ к origin, известные ключи хостов и состояние ветки на Ubuntu.';
 const maxOutput=15*1024;
+const defaultBuffer=4*1024*1024;
 const secret=/(?:-----BEGIN [^-\r\n]*PRIVATE KEY-----|\b(?:github_pat_|gh[pousr]_|glpat-|xox[baprs]-|sk-(?:proj-)?)[a-zA-Z0-9_-]{6,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\beyJ[\w-]{8,}\.[\w-]{6,}\.|(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization)["']?\s*[:=]\s*\S|\bbearer\s+\S+|\b[a-z]+:\/\/[^\s/@]+@)/i;
 const oid=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const check=(ok,message=failed)=>{if(!ok)throw new GitError(message)};
@@ -78,7 +79,7 @@ function environment(network){
 }
 // Drain stderr without relaying repository-controlled diagnostics, paths or
 // authentication data. Only display commands may return a truncated prefix.
-function execute(cwd,args,signal,{input,network=false,max=4*1024*1024,partial=false,
+function execute(cwd,args,signal,{input,network=false,max=defaultBuffer,partial=false,
     message=failed,allowMissing=false,globalIdentity=false,checkDiff=false}={}){
   signal?.throwIfAborted();
   const env=environment(network);
@@ -193,21 +194,40 @@ async function inspectFile(folder,path,stage=false,read=false){
       opened.push(parent);
       check(parent.dir===(i<parts.length-1),restricted);
     }
-    check(parent.stat.size<=1024*1024,oversized);
+    check(parent.stat.size<=maxSourceBytes,oversized);
     if(stage)safeText(await readSource(parent));
     if(read)return await readSource(parent);
   }finally{await Promise.all(opened.map(node=>node.fd.close()))}
 }
 
+// ls-files and ls-tree take pathspecs only on argv. Split their read-only
+// queries, allowing room for the environment and argv pointers under ARG_MAX.
+function* pathGroups(paths){
+  let group=[],bytes=0;
+  for(const path of paths){
+    const size=Buffer.byteLength(path)+1+8;
+    if(bytes+size>64*1024){
+      yield group;
+      group=[];
+      bytes=0;
+    }
+    group.push(path);
+    bytes+=size;
+  }
+  if(group.length)yield group;
+}
+
 // --literal-pathspecs still recursively matches directory names. A deleted
 // directory such as source.c/ must never stage or display its descendants.
 async function exactFiles(git,paths){
-  const expected=new Set(paths);
-  const index=await git(['ls-files','--stage','-z','--',...paths]);
   const head=await git(['rev-parse','--quiet','--verify','HEAD'],{allowMissing:true});
-  const tree=head?await git(['ls-tree','-rz','HEAD','--',...paths]):'';
-  for(const entry of fields(index+tree)){
-    check(/^100(?:644|755) /.test(entry)&&expected.has(entry.slice(entry.indexOf('\t')+1)),restricted);
+  for(const group of pathGroups(paths)){
+    const expected=new Set(group);
+    const index=await git(['ls-files','--stage','-z','--',...group]);
+    const tree=head?await git(['ls-tree','-rz','HEAD','--',...group]):'';
+    for(const entry of fields(index+tree)){
+      check(/^100(?:644|755) /.test(entry)&&expected.has(entry.slice(entry.indexOf('\t')+1)),restricted);
+    }
   }
 }
 const diffArgs=staged=>['diff','--no-ext-diff','--no-textconv','--no-color','--no-renames',
@@ -224,25 +244,52 @@ function rawChanges(text){
   return changes;
 }
 async function changes(git,staged,path){
-  return rawChanges(await git([...diffArgs(staged),'--raw','--no-abbrev','-z','--',...(path?[path]:[])]));
+  return rawChanges(await git([...diffArgs(staged),'--raw','--no-abbrev','-z','--',...(path?[path]:[])],{max:maxSourceBytes}));
+}
+// Check the exact uncompressed sizes before asking Git for any contents.
+async function blobSizes(git,blobs){
+  const input=blobs.join('\n')+'\n';
+  const info=(await git(['cat-file','--batch-check'],{input,max:maxSourceBytes})).trimEnd().split('\n');
+  check(info.length===blobs.length);
+  const sizes=new Map();
+  for(const [i,row] of info.entries()){
+    const [id,type,size]=row.split(' ');
+    check(id===blobs[i]&&type==='blob'&&/^\d+$/.test(size));
+    check(Number(size)<=maxSourceBytes,oversized);
+    sizes.set(id,Number(size));
+  }
+  return sizes;
+}
+async function readBlob(git,hash,size){
+  const content=await git(['cat-file','blob',hash],{max:size});
+  check(Buffer.byteLength(content)===size,restricted);
+  safeText(content);
+  return content;
 }
 async function stagedFiles(git,rows){
   check(rows.every(row=>row.allowed&&row.status!=='U'),restricted);
   const blobs=rows.filter(row=>row.mode!=='000000').map(row=>row.hash);
   if(!blobs.length)return;
-  check(blobs.length<=1024&&blobs.every(hash=>oid.test(hash)),oversized);
-  const input=blobs.join('\n')+'\n';
-  const info=(await git(['cat-file','--batch-check'],{input})).trimEnd().split('\n');
-  check(info.length===blobs.length);
-  let total=0;
-  for(const [i,row] of info.entries()){
-    const [id,type,size]=row.split(' ');
-    check(id===blobs[i]&&type==='blob');
-    total+=Number(size);
-    check(Number(size)<=1048576&&total<=8*1048576,oversized);
+  check(blobs.every(hash=>oid.test(hash)),restricted);
+  const sizes=await blobSizes(git,blobs);
+  // Inspect each distinct object from the index, even if the working copy
+  // changed since add. Batch small objects and decode large ones individually.
+  let input='',bytes=0;
+  async function flush(){
+    if(input)safeText(await git(['cat-file','--batch'],{input,max:bytes}));
+    input='';
+    bytes=0;
   }
-  // Inspect bytes from the index. The working copy may have changed since add.
-  safeText(await git(['cat-file','--batch'],{input,max:total+100*blobs.length}));
+  for(const [hash,size] of sizes){
+    const record=(hash+' blob '+size+'\n').length+size+1;
+    if(bytes+record>defaultBuffer)await flush();
+    if(record>defaultBuffer)await readBlob(git,hash,size);
+    else{
+      input+=hash+'\n';
+      bytes+=record;
+    }
+  }
+  await flush();
 }
 
 async function gitDiff(git,folder,args){
@@ -456,14 +503,17 @@ async function parents(git,id){
 }
 async function treeFiles(git,paths,commit){
   const files=new Map();
-  const rows=fields(await git([...(commit?['ls-tree','-z',commit]:['ls-files','--stage','-z']),'--',...paths]));
-  for(const entry of rows){
-    const [meta,path]=entry.split('\t');
-    const [mode,object,stage]=meta.split(' ');
-    const hash=commit?stage:object;
-    check(paths.includes(path)&&!files.has(path)&&/^100(?:644|755)$/.test(mode)&&
-      oid.test(hash)&&(commit?object==='blob':stage==='0'),restricted);
-    files.set(path,{mode,hash});
+  const command=commit?['ls-tree','-z',commit]:['ls-files','--stage','-z'];
+  for(const group of pathGroups(paths)){
+    const expected=new Set(group);
+    for(const entry of fields(await git([...command,'--',...group]))){
+      const [meta,path]=entry.split('\t');
+      const [mode,object,stage]=meta.split(' ');
+      const hash=commit?stage:object;
+      check(expected.has(path)&&!files.has(path)&&/^100(?:644|755)$/.test(mode)&&
+        oid.test(hash)&&(commit?object==='blob':stage==='0'),restricted);
+      files.set(path,{mode,hash});
+    }
   }
   check(files.size===paths.length,'Один из исходников отсутствует в выбранной версии.');
   return files;
@@ -471,7 +521,7 @@ async function treeFiles(git,paths,commit){
 const historyArgs=(from,to)=>['diff-tree','--root','-r','--no-commit-id','--no-ext-diff','--no-textconv',
   '--no-renames','--no-color','--ignore-submodules=none','--submodule=short',...(from?[from]:[]),to];
 async function historicalRows(git,from,to,path){
-  return rawChanges(await git([...historyArgs(from,to),'--raw','--no-abbrev','-z','--',...(path?[path]:[])]));
+  return rawChanges(await git([...historyArgs(from,to),'--raw','--no-abbrev','-z','--',...(path?[path]:[])],{max:maxSourceBytes}));
 }
 async function historicalDiff(git,from,to,path){
   const rows=await historicalRows(git,from,to,path);
@@ -532,14 +582,12 @@ async function restore(root,rootId,signal,git,args){
   const files=await treeFiles(git,args.paths,id);
   await exactFiles(git,args.paths);
   await noUntracked(git,args.paths);
+  const sizes=await blobSizes(git,[...files.values()].map(file=>file.hash));
   const edits=[];
   try{
     for(const [path,{mode,hash}] of files){
       const state=await readEditState(root,path,rootId);
-      const batch=await git(['cat-file','--batch'],{input:hash+'\n',max:96*1024+100});
-      const content=batch.slice(batch.indexOf('\n')+1,-1);
-      check(batch===hash+' blob '+Buffer.byteLength(content)+'\n'+content+'\n',restricted);
-      safeText(content);
+      const content=await readBlob(git,hash,sizes.get(hash));
       // Git tracks only the executable bit. Preserve local read/write privacy.
       const access=(state.mode??0o600)&0o666;
       const nextMode=mode==='100755'?access|((access&0o444)>>2):access;
@@ -555,12 +603,13 @@ async function restore(root,rootId,signal,git,args){
   }
 }
 async function noUntracked(git,paths){
-  check(!(await git(['ls-files','--others','-z','--',...paths])),
-    'В выбранных путях есть неотслеживаемые файлы. Сохрани их перед операцией.');
+  for(const group of pathGroups(paths)){
+    check(!(await git(['ls-files','--others','-z','--',...group])),
+      'В выбранных путях есть неотслеживаемые файлы. Сохрани их перед операцией.');
+  }
 }
 async function validateChanges(git,folder,rows){
   const paths=[...new Set(rows.map(r=>r.path))];
-  check(paths.length<=100,oversized);
   if(!paths.length)return paths;
   check(rows.every(r=>r.allowed&&['A','M','D'].includes(r.status)),restricted);
   await exactFiles(git,paths);
@@ -798,7 +847,9 @@ async function action(root,rootId,name,args,folder,git,conf,signal){
       const stage=name==='git_stage';
       for(const path of args.paths)await inspectFile(folder,path,stage);
       await exactFiles(git,args.paths);
-      await git([...(stage?['add']:['reset','-q']),'--',...args.paths]);
+      // Send every validated path to a single index transaction over stdin.
+      await git([...(stage?['add']:['reset','-q']),'--pathspec-from-file=-','--pathspec-file-nul'],
+        {input:args.paths.join('\0')+'\0'});
       return result((stage?'Подготовлено файлов: ':'Снято с подготовки: ')+args.paths.length);
     }
     case 'git_rebase_abort':

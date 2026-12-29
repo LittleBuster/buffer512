@@ -8,18 +8,18 @@ const {execFile}=require('node:child_process');
 const {isDeepStrictEqual}=require('node:util');
 const {join,extname}=require('node:path');
 const {type}=require('node:os');
-const {relativeParts,isSource,sourceText,openEntry,readSource}=require('./project.cjs');
+const {relativeParts,isSource,sourceText,openEntry,readSource,maxSourceBytes}=require('./project.cjs');
 const {readEditState,applyEditBatch,projectIdentity,ChangeError}=require('./project-change.cjs');
 const {identifierTokens}=require('./c-outline.cjs');
 const {validateAdvancedEdit}=require('./edit-tools.cjs');
 const {bundledTool}=require('./bundled-llvm.cjs');
 
-const maxFile=96*1024,checkpointLimit=6*1024*1024;
 const cSource=/\.(?:c|h|cc|hh|cpp|hpp|cxx|hxx|inl|inc|ipp)$/i;
 const inaccessible='Проверь относительный путь к исходнику и доступ к папке на Ubuntu.';
 const stale='Файлы изменились. Запроси актуальное содержимое и проверь изменения заново.';
-const oversized='Изменяемый файл до и после правки должен помещаться в 96 КиБ.';
-const narrow='Укажи более узкий набор путей. За один запрос можно изменить до 64 файлов.';
+const oversized='Объём текста превышает возможности Node.js. Раздели изменения на части.';
+const narrow='Список изменённых путей не помещается в ответ MCP. Раздели запрос.';
+const reportBytes=28000;
 const hash=text=>createHash('sha256').update(text).digest('hex');
 const normalized=text=>text.replaceAll('\r\n','\n');
 const check=(ok,message=inaccessible)=>{if(!ok)throw new EditError(message)};
@@ -31,7 +31,7 @@ function safeFile(path){
 }
 function safeText(value){
   check(typeof value==='string'&&value.isWellFormed()&&sourceText(normalized(value)));
-  check(Buffer.byteLength(value)<=maxFile,oversized);
+  check(Buffer.byteLength(value)<=maxSourceBytes,oversized);
   return value;
 }
 function verify(state,expected){
@@ -95,20 +95,32 @@ async function patchRows(patch,read){
     if(mode)check(mode.startsWith('new')?create:remove,badPatch);
     check(!visited.has(path),badPatch);
     visited.add(path);
-    check(visited.size<=64,narrow);
     const state=await read(path);
     check((state.content===null)===create,mismatch);
-    const before=state.content??'',original=before.match(/[^\n]*\n|[^\n]+$/g)??[];
+    const before=state.content??'';
     const eol=before.match(/\r?\n/)?.[0]??'\n',out=[];
-    let cursor=0,hunks=0;
+    // Keep unchanged spans as slices. A tiny patch needn't allocate arrays
+    // containing every line of a large source twice.
+    let cursor=0,oldLine=0,newLine=0,hunks=0;
+    function advance(){
+      check(cursor<before.length,badPatch);
+      const end=before.indexOf('\n',cursor);
+      cursor=end<0?before.length:end+1;
+      oldLine++;
+    }
     while(lines[i]?.startsWith('@@ ')){
       const range=/^@@ -(\d{1,8})(?:,(\d{1,8}))? \+(\d{1,8})(?:,(\d{1,8}))? @@(?: .*)?$/.exec(lines[i++]);
       check(range,badPatch);
       hunks++;
       let minus=Number(range[2]??1),plus=Number(range[4]??1);
       const oldStart=Number(range[1])-Number(minus>0),newStart=Number(range[3])-Number(plus>0);
-      check((minus||plus)&&oldStart>=cursor&&oldStart<=original.length&&newStart===out.length+oldStart-cursor,badPatch);
-      while(cursor<oldStart)out.push(original[cursor++]);
+      check((minus||plus)&&oldStart>=oldLine&&newStart===newLine+oldStart-oldLine,badPatch);
+      if(oldStart>oldLine){
+        const from=cursor;
+        while(oldLine<oldStart)advance();
+        out.push(before.slice(from,cursor));
+        newLine=newStart;
+      }
       while(minus||plus){
         const line=lines[i++];
         check(line&&['-','+',' '].includes(line[0]),badPatch);
@@ -116,21 +128,24 @@ async function patchRows(patch,read){
         if(noEnd)i++;
         const value=line.slice(1);
         if(line[0]!=='+'){
-          check(minus>0&&cursor<original.length,badPatch);
+          check(minus>0,badPatch);
           minus--;
-          const old=original[cursor++];
+          const from=cursor;
+          advance();
+          const old=before.slice(from,cursor);
           check(normalized(old)===value+(noEnd?'':'\n'),mismatch);
           if(line[0]===' ')out.push(old);
         }
         if(line[0]!=='-'){
           check(plus>0,badPatch);
           plus--;
+          newLine++;
         }
         if(line[0]==='+')out.push(value+(noEnd?'':eol));
       }
     }
     check(hunks,badPatch);
-    while(cursor<original.length)out.push(original[cursor++]);
+    if(cursor<before.length)out.push(before.slice(cursor));
     check(out.every((line,index)=>index===out.length-1||line.endsWith('\n')),badPatch);
     check(!remove||out.length===0,mismatch);
     const content=remove?null:safeText(out.join(''));
@@ -165,37 +180,66 @@ async function withRoot(root,rootId,fn){
     return result;
   });
 }
+// Keep only the newest entries that fit the response, including during
+// collection when a local history contains a very large number of copies.
+function recentList(key,compare,format=item=>item){
+  const entries=[],result={[key]:[],changedPaths:[]};
+  let bytes=0;
+  return {
+    add(item){
+      let left=0,right=entries.length;
+      while(left<right){
+        const mid=(left+right)>>>1;
+        if(compare(item,entries[mid].item)<0)right=mid;
+        else left=mid+1;
+      }
+      const value=format(item),size=Buffer.byteLength(JSON.stringify(value))+1;
+      entries.splice(left,0,{item,value,size});
+      bytes+=size;
+      while(bytes>reportBytes){
+        bytes-=entries.pop().size;
+        result.truncated=true;
+      }
+    },
+    get first(){return entries[0]?.item},
+    get result(){return {...result,[key]:entries.map(e=>e.value)}}
+  };
+}
 async function restore(root,args,options,read){
   const state=await read(args.path);
   verify(state,args.expected_sha256);
   const parts=safeFile(args.path);
-  const versions=[];
-  async function find(node,i,version){
+  const versions=recentList('versions',(a,b)=>a.mtime>b.mtime?-1:a.mtime<b.mtime?1:
+    b.version.localeCompare(a.version),v=>v.version);
+  async function find(node,i,version,expected){
     const dir=i<parts.length-1;
     return withEntry(node,parts[i],dir,true,async entry=>{
-      if(dir)return find(entry,i+1,version);
-      check(entry.stat.size<=maxFile,oversized);
+      if(dir)return find(entry,i+1,version,expected);
       const st=await entry.fd.stat({bigint:true});
-      const content=args.list?undefined:await readSource(entry,true);
-      return {version,mtime:st.mtimeNs,content};
+      const metadata={version,mtime:st.mtimeNs,ctime:st.ctimeNs,dev:st.dev,ino:st.ino};
+      if(!expected)return metadata;
+      check(isDeepStrictEqual(metadata,expected),stale);
+      return readSource(entry,true);
     });
   }
-  await withRoot(root,options.rootId,folder=>withEntry(folder,'.buffer512-trash',true,true,async trash=>{
+  const content=await withRoot(root,options.rootId,folder=>withEntry(folder,'.buffer512-trash',true,true,async trash=>{
     for await(const entry of await fs.opendir(trash.anchor)){
       options.signal?.throwIfAborted();
       if(args.version&&entry.name!==args.version)continue;
       try{validateAdvancedEdit('restore_file',{path:args.path,version:entry.name})}catch{continue}
-      check(versions.length<256,'Слишком много версий в корзине.');
       try{
         const data=await withEntry(trash,entry.name,true,true,node=>find(node,0,entry.name));
-        versions.push(data);
+        versions.add(data);
       }catch(e){if(e.code!=='ENOENT')throw e}
     }
+    // Load only the chosen file, even when the trash holds many large versions.
+    const latest=versions.first;
+    if(!args.list&&latest)return withEntry(trash,latest.version,true,true,
+      node=>find(node,0,latest.version,latest));
   })).catch(e=>{if(e.code!=='ENOENT')throw e});
-  versions.sort((a,b)=>a.mtime>b.mtime?-1:a.mtime<b.mtime?1:b.version.localeCompare(a.version));
-  if(args.list)return {versions:versions.map(v=>v.version),changedPaths:[]};
-  check(versions.length,'Версия файла в .buffer512-trash не найдена.');
-  return {rows:[{state,content:versions[0].content}],version:versions[0].version};
+  if(args.list)return versions.result;
+  check(content!==undefined,'Версия файла в .buffer512-trash не найдена.');
+  return {rows:[{state,content}],version:versions.first.version};
 }
 const checkpoints='.buffer512-checkpoints';
 const projectKey=(root,rootId)=>hash(JSON.stringify([root,rootId]));
@@ -209,15 +253,13 @@ async function saveCheckpoint(root,args,options,read){
   // Only persist a set whose versions all coexisted when collection ended.
   for(const state of states)check(isDeepStrictEqual(state,await read(state.path)),stale);
   const bytes=JSON.stringify({project:projectKey(root,options.rootId),nonce:randomUUID(),rows});
-  check(Buffer.byteLength(bytes)<=checkpointLimit,'Размер контрольной точки превышает 6 МиБ.');
+  // A checkpoint is a single UTF-8 document read back by readSource().
+  check(Buffer.byteLength(bytes)<=maxSourceBytes,oversized);
   const checkpoint_id=hash(bytes);
   await withRoot(root,options.rootId,async folder=>{
     try{await fs.mkdir(join(folder.anchor,checkpoints),{mode:0o700})}
     catch(e){if(e.code!=='EEXIST')throw e}
     await withEntry(folder,checkpoints,true,true,async dir=>{
-      let count=0;
-      for await(const _ of await fs.opendir(dir.anchor))
-        check(++count<32,'Уже 32 контрольные точки. Удали ненужные на Ubuntu.');
       const path=join(dir.anchor,checkpoint_id+'.txt');
       options.signal?.throwIfAborted();
       const f=await fs.open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0o600);
@@ -239,11 +281,10 @@ async function saveCheckpoint(root,args,options,read){
 }
 async function openCheckpoint(dir,id,project){
   return withEntry(dir,id+'.txt',false,true,async file=>{
-    check(file.stat.size<=checkpointLimit);
     const bytes=await readSource(file,true);
     check(hash(bytes)===id,'Контрольная точка повреждена.');
     const {project:key,rows}=JSON.parse(bytes);
-    check(key===project&&Array.isArray(rows)&&rows.length>0&&rows.length<=64);
+    check(key===project&&Array.isArray(rows)&&rows.length>0);
     const seen=new Set();
     for(const {path,content,mode} of rows){
       safeFile(path);
@@ -258,22 +299,20 @@ async function openCheckpoint(dir,id,project){
   });
 }
 async function listCheckpoints(root,options){
-  const items=[],project=projectKey(root,options.rootId);
+  const items=recentList('checkpoints',(a,b)=>b.created.localeCompare(a.created));
+  const project=projectKey(root,options.rootId);
   await withRoot(root,options.rootId,folder=>withEntry(folder,checkpoints,true,true,async dir=>{
-    let count=0;
     for await(const entry of await fs.opendir(dir.anchor)){
       options.signal?.throwIfAborted();
-      check(++count<=32,'Слишком много контрольных точек.');
       if(!entry.isFile()||!/^[a-f0-9]{64}\.txt$/.test(entry.name))continue;
       const checkpoint_id=entry.name.slice(0,64);
       try{
         const {rows,created}=await openCheckpoint(dir,checkpoint_id,project);
-        items.push({checkpoint_id,created,files:rows.length});
+        items.add({checkpoint_id,created,files:rows.length});
       }catch{ /* Ignore incomplete, modified and foreign project copies. */ }
     }
   })).catch(e=>{if(e.code!=='ENOENT')throw e});
-  items.sort((a,b)=>b.created.localeCompare(a.created));
-  return {checkpoints:items,changedPaths:[]};
+  return items.result;
 }
 async function rollbackRows(root,args,options,read){
   const {rows}=await withRoot(root,options.rootId,folder=>withEntry(folder,checkpoints,true,true,dir=>
@@ -312,8 +351,8 @@ async function formatRows(args,read,signal){
   const output=await new Promise((resolve,reject)=>{
     const child=execFile(target,['--style='+(args.style??'LLVM'),'--assume-filename=buffer512'+extname(args.path)],
       {cwd:'/',signal,env:{LANG:'C',PATH:'/usr/bin:/bin',HOME:'/'},encoding:'utf8',timeout:10000,
-       maxBuffer:maxFile,killSignal:'SIGKILL'},(err,out)=>err?
-        reject(new EditError('clang-format не смог обработать файл в пределах 96 КиБ и 10 секунд.')):resolve(out));
+       maxBuffer:maxSourceBytes,killSignal:'SIGKILL'},(err,out)=>err?
+        reject(new EditError('clang-format не смог обработать файл за 10 секунд.')):resolve(out));
     child.stdin?.on('error',()=>{});
     child.stdin?.end(normalized(state.content));
   });
@@ -325,19 +364,20 @@ async function renameRows(root,args,options,read){
   check(identifierTokens(args.old_name).length&&identifierTokens(args.new_name).length,
     'Для замены нужны два идентификатора C/C++, не ключевые слова.');
   const rows=[];
-  let scanned=0,skipped=0,entries=0,bytes=0,replacements=0;
+  let scanned=0,skipped=0,pathBytes=1,replacements=0;
   const deadline=Date.now()+90000;
   const budget=()=>{
     options.signal?.throwIfAborted();
-    check(entries<=100000&&bytes<=256*1024*1024&&Date.now()<deadline,
-      'Сканирование слишком велико. Укажи конкретные файлы в paths.');
+    check(Date.now()<deadline,'Сканирование заняло больше 90 секунд. Укажи конкретные файлы в paths.');
   };
   async function inspect(path,source,known){
     scanned++;
     if(!source.includes(args.old_name))return;
     const tokens=identifierTokens(source),hits=tokens.filter(t=>t.value===args.old_name);
     if(!hits.length)return;
-    check(rows.length<64,narrow);
+    // Fail before holding more content than the final change report can name.
+    pathBytes+=Buffer.byteLength(JSON.stringify(path))+1;
+    check(pathBytes<=reportBytes,narrow);
     const state=known??await read(path);
     check(state.content===source,stale);
     const pieces=[];
@@ -355,7 +395,6 @@ async function renameRows(root,args,options,read){
   }
   async function walk(dir,prefix){
     for await(const entry of await fs.opendir(dir.anchor)){
-      entries++;
       budget();
       const path=prefix+entry.name;
       try{relativeParts(path)}catch{continue}
@@ -365,9 +404,6 @@ async function renameRows(root,args,options,read){
       try{
         await withEntry(dir,entry.name,childDir,false,async node=>{
           if(childDir)return walk(node,path+'/');
-          if(node.stat.size>1024*1024){skipped++;return}
-          bytes+=node.stat.size;
-          budget();
           text=await readSource(node,true);
         });
       }catch(e){
@@ -396,18 +432,21 @@ async function commit(root,name,args,options,planned){
   const h=createHash('sha256').update(JSON.stringify([options.rootId,name]));
   const files=[];
   for(const {state,content,mode,details} of changes){
-    h.update(JSON.stringify([state,content,mode],(_,v)=>typeof v==='bigint'?v.toString():v));
+    // Hash source strings individually instead of materializing a JSON copy
+    // of both whole files and their escaped line breaks for each change.
+    h.update(JSON.stringify([{...state,content:state.content===null?null:hash(state.content)},
+      content===null?null:hash(content),mode],(_,v)=>typeof v==='bigint'?v.toString():v));
     files.push({path:state.path,action:content===null?'delete':state.content===null?'create':'edit',...details});
   }
   const plan=h.digest('hex');
   if(args.expected_plan)check(plan===args.expected_plan.toLowerCase(),stale);
   const result={...extra,dry_run,plan,count:changes.length,changedPaths:[]};
   if(dry_run){
-    check(Buffer.byteLength(JSON.stringify(files))<=28000,narrow);
+    check(Buffer.byteLength(JSON.stringify(files))<=reportBytes,narrow);
     return {...result,files};
   }
   const paths=files.map(f=>f.path);
-  check(Buffer.byteLength(JSON.stringify(paths))<=28000,narrow);
+  check(Buffer.byteLength(JSON.stringify(paths))<=reportBytes,narrow);
   options.signal?.throwIfAborted();
   const {versions}=await applyEditBatch(root,changes,options);
   result.changedPaths=paths;
@@ -443,6 +482,8 @@ async function runEdit(root,name,args,options={}){
     if(e instanceof EditError)throw e;
     if(e instanceof ChangeError)throw new EditError(e.message);
     if(signal?.aborted)throw new EditError('Операция отменена.');
+    if(e.code==='ERR_STRING_TOO_LONG'||e.code==='ERR_BUFFER_TOO_LARGE'||e instanceof RangeError)
+      throw new EditError(oversized);
     throw new EditError(inaccessible);
   }
 }

@@ -7,15 +7,16 @@ const {homedir, type} = require('node:os');
 const {TextDecoder} = require('node:util');
 
 const linux = type() === 'Linux';
-const maxFile = 1024 * 1024;
+// In the worst case each UTF-8 byte becomes one JS code unit. Use the
+// runtime's string capacity for all readers, editors and backup readers.
+const {maxSourceBytes,maxSnapshotBytes:maxSnapshot} = require('./text-capacity.cjs');
+const readChunk = 64 * 1024;
 const maxOutput = 32 * 1024;
-const maxSnapshot = 192 * 1024;
-const maxFiles = 128;
 const systemRoots = new Set(['/','/home','/Users','/root','/tmp','/opt','/srv','/var','/private','/private/var']);
 const systemTrees = ['/dev','/sys','/proc','/etc','/run','/usr','/lib','/lib32','/lib64','/bin','/sbin',
   '/boot','/System','/Library','/Applications','/private/etc','/var/db','/var/lib','/var/log','/var/run',
   '/private/var/db','/private/var/lib','/private/var/log','/private/var/run'];
-const incomplete = 'Не удалось собрать всю подборку. Выбери доступную подпапку до 128 файлов и 192 КиБ в JSON.';
+const incomplete = 'Не удалось собрать всю подборку. Выбери подпапку меньшего размера и проверь доступ к файлам.';
 const invalid = 'Некорректная подборка исходников.';
 const excludedFile = Error('Исключённый файл.');
 const shortened = '… Вывод сокращён. Уточни путь, запрос или диапазон строк.';
@@ -30,7 +31,7 @@ const integer = (n, max) => Number.isSafeInteger(n) && n >= 1 && n <= max;
 const allowed = s => s && !s.startsWith('.') && !/[\\:]/.test(s) && !unsafe.test(s) &&
   !ignored.test(s) && !sensitive.test(s) && Buffer.byteLength(s) <= 255;
 const isSource = s => source.test(s) || special.test(s);
-const sourceText = text => typeof text==='string' && !unsafe.test(text.replace(/[\n\t]/g,'')) &&
+const sourceText = text => typeof text==='string' && !/(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text) &&
   !/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/.test(text);
 
 function relativeParts(rel) {
@@ -95,20 +96,26 @@ async function withEntry(parent, leaf, fn) {
 
 async function readSource(node, exact=false) {
   const {stat, anchor} = node;
+  if (stat.size>maxSourceBytes) throw Error(unavailable);
   const fd = linux ? await fs.open(anchor, O_RDONLY | O_NONBLOCK) : node.fd;
   try {
-    const data = Buffer.alloc(stat.size);
-    for (let offset=0; offset<data.length;) {
-      const {bytesRead} = await fd.read(data,offset,data.length-offset,offset);
+    // Never allocate a whole file based on stat alone. Reject binary or
+    // sparse inputs early while preserving UTF-8 split across read boundaries.
+    const data = Buffer.allocUnsafe(Math.min(stat.size,readChunk));
+    const decoder = new TextDecoder('utf-8',{fatal:true,ignoreBOM:exact});
+    let text='';
+    for (let offset=0; offset<stat.size;) {
+      const {bytesRead} = await fd.read(data,0,Math.min(data.length,stat.size-offset),offset);
       if (!bytesRead) throw Error(unavailable);
       offset += bytesRead;
+      const bytes=data.subarray(0,bytesRead);
+      if (bytes.includes(0)) throw excludedFile;
+      try { text+=decoder.decode(bytes,{stream:offset<stat.size}); }
+      catch { throw excludedFile; }
     }
     const after = await fd.stat();
     if (after.dev!==stat.dev || after.ino!==stat.ino || after.nlink!==1 ||
         after.size!==stat.size || after.ctimeMs!==stat.ctimeMs) throw Error(unavailable);
-    let text;
-    try { text = new TextDecoder('utf-8',{fatal:true,ignoreBOM:exact}).decode(data); }
-    catch { throw excludedFile; }
     const normalized=text.replaceAll('\r\n','\n');
     if (!sourceText(normalized)) throw excludedFile;
     return exact ? text : normalized;
@@ -128,7 +135,7 @@ function makeQuery(name, args) {
     const size = Buffer.byteLength(line);
     if (size>remaining) {
       // Only split a row when it is too large to return even by itself.
-      if (!lines.length) lines.push(Buffer.from(line).subarray(0,remaining).toString().replace(/\uFFFD$/,''));
+      if (!lines.length) lines.push(Buffer.from(line.slice(0,remaining)).subarray(0,remaining).toString().replace(/\uFFFD$/,''));
       stopped=true;
       return;
     }
@@ -176,21 +183,16 @@ function checkedRoot(root) {
 
 async function walkProject(root, {parts=[],listing=false,reading=false,snapshot=false,add}) {
   const folder=checkedRoot(root);
-  const until=performance.now()+4000;
-  const oversized=Error('Размер файла превышает 1 МиБ.');
-  let entries=4096, bytes=16*1024*1024, stopped=false, partial=false;
+  const until=performance.now()+(snapshot?90000:4000);
+  let stopped=false, partial=false;
 
-  async function visit(node, rel, depth, direct=false) {
+  async function visit(node, rel, depth) {
     if (performance.now()>until) { stopped=true; return; }
     if (!node.dir) {
       if (listing) { stopped=!add(rel); return; }
-      if (node.stat.size>maxFile) {
-        if (direct) throw oversized;
-        partial=true;
-        return;
-      }
-      bytes-=node.stat.size;
-      if (bytes<0) { stopped=true; return; }
+      // The optional UTF-8 BOM is removed. Escaped LF occupies as many
+      // bytes in the snapshot JSON as the original CRLF.
+      if (snapshot && node.stat.size>maxSnapshot+3) { stopped=true; return; }
       stopped=!add(rel,await readSource(node));
       return;
     }
@@ -199,8 +201,7 @@ async function walkProject(root, {parts=[],listing=false,reading=false,snapshot=
     const names=[];
     const directory=await fs.opendir(node.anchor);
     for await (const item of directory) {
-      if (entries<=0 || performance.now()>until) { partial=true; break; }
-      entries--;
+      if (performance.now()>until) { partial=true; break; }
       if (!allowed(item.name)) continue;
       // Include the separator when sorting so the order matches full snapshot paths.
       if (item.isDirectory()) names.push(item.name+'/');
@@ -221,14 +222,13 @@ async function walkProject(root, {parts=[],listing=false,reading=false,snapshot=
   }
 
   async function descend(node,i) {
-    if (i===parts.length) return visit(node,parts.join('/'),i,true);
+    if (i===parts.length) return visit(node,parts.join('/'),i);
     if (!node.dir) throw Error(unavailable);
     return withEntry(node,parts[i],n=>descend(n,i+1));
   }
   try {
     await withEntry(null,folder,node=>descend(node,0));
   } catch (e) {
-    if (e===oversized) throw e;
     if (snapshot) throw Error(incomplete);
     throw Error(unavailable);
   }
@@ -244,7 +244,7 @@ async function queryProject(root,name,args={}) {
 function snapshotBudget() {
   let bytes=2, count=0;
   return row=>{
-    if (count===maxFiles || row[1].length>maxSnapshot) return false;
+    if (row[1].length>maxSnapshot) return false;
     bytes+=Buffer.byteLength(JSON.stringify(row))+(count++ ? 1 : 0);
     return bytes<=maxSnapshot;
   };
@@ -276,7 +276,8 @@ function arrayData(a,max) {
 }
 
 function validateSnapshot(files) {
-  arrayData(files,maxFiles);
+  // Every row occupies at least the bytes in ["a.c",""] plus a separator.
+  arrayData(files,Math.floor(maxSnapshot/10));
   const paths=new Set(), folders=new Set(), fits=snapshotBudget();
   for (const row of files) {
     arrayData(row,2);
@@ -309,4 +310,4 @@ function querySnapshot(files,name,args={}) {
   return query.finish();
 }
 module.exports={queryProject,prepareSnapshot,validateSnapshot,querySnapshot,
-  checkedRoot,relativeParts,isSource,sourceText,openEntry,readSource};
+  checkedRoot,relativeParts,isSource,sourceText,openEntry,readSource,maxSourceBytes};

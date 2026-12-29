@@ -20,6 +20,8 @@ function createWorker(board,workerData,onFailure){
       const answer={id,clipboard:'reply',ok:false};
       try{
         if(clipboard==='read')answer.text=await board.read(msg.limit);
+        else if(clipboard==='write'&&msg.expected!==undefined)
+          answer.written=await board.writeIfCurrent(msg.expected,msg.text);
         else if(clipboard==='write')await board.write(msg.text);
         else throw Error('Unknown clipboard operation');
         answer.ok=true;

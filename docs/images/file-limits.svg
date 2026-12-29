@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="144" viewBox="0 0 960 144" role="img" aria-labelledby="title desc">
-<title id="title">Ограничения для одного файла</title>
-<desc id="desc">Текст UTF-8 внутри выбранной папки. Для индекса максимум 1 МиБ на файл, для правок 96 КиБ.</desc>
+<title id="title">Работа с исходниками</title>
+<desc id="desc">Текст UTF-8 внутри выбранной папки. Индекс и патчи обрабатываются на Ubuntu.</desc>
 <defs>
 <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
 <circle cx="2" cy="2" r="1" fill="#20354b"/>
@@ -19,11 +19,11 @@
 <path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l7 7" stroke="#78cfff" stroke-width="1.75" fill="none"/>
 </g>
 <text x="462" y="58" font-size="21" fill="#b6cadb" font-weight="500">Индекс</text>
-<text x="462" y="98" font-size="26" fill="#78cfff" font-weight="600">до 1 МиБ</text>
+<text x="462" y="98" font-size="26" fill="#78cfff" font-weight="600">на Ubuntu</text>
 <g transform="translate(703 52) scale(1.5833)">
 <path d="M3 16 17 2l5 5L8 21l-6 1zM14 5l5 5M3 16l5 5" stroke="#ffd08b" stroke-width="1.75" fill="none"/>
 </g>
 <text x="767" y="58" font-size="21" fill="#b6cadb" font-weight="500">Правки</text>
-<text x="767" y="98" font-size="26" fill="#ffd08b" font-weight="600">до 96 КиБ</text>
+<text x="767" y="98" font-size="26" fill="#ffd08b" font-weight="600">по патчу</text>
 </g>
 </svg>

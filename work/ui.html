@@ -165,6 +165,25 @@ dialog::backdrop{background:#07090dbb;backdrop-filter:blur(4px)}
 #guestPanel #mcpForgetFolder,#guestPanel #mcpAutoOn{padding:2px 6px}
 #guestPanel #mcpAutoOn,#guestAutoLabel:has(input:checked){color:var(--mint)}
 #guestAutoGitLabel:has(input:checked){color:#e8c776}
+#guestPanel #studioButton{padding:5px 10px;color:var(--mint);background:#17342e;border-color:#30534b}
+#studioButton span{color:#b4c6ce;font:12px var(--mono)}
+#studioDialog{width:min(670px,94%);max-height:92vh;padding:19px 22px}
+#studioDialog h2{font-size:18px}
+#studioDialog p{margin:8px 0 14px;font-size:13px;color:#c5cfdb}
+#studioDialog .row{justify-content:space-between}
+#studioDialog label{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:14px}
+#studioGit{width:16px;height:16px;accent-color:var(--mint);margin:0}
+#studioDialog label:has(input:checked){color:#e8c776}
+#studioList{margin:0 0 16px;padding:0 12px;max-height:41vh;overflow:auto;background:#11171c;border-radius:9px;border:1px solid var(--line)}
+#studioList li{display:grid;grid-template-columns:minmax(0,1fr) 64px 108px;align-items:center;gap:12px;padding:11px 0;font-size:13px}
+#studioList li+li{border-top:1px solid var(--line)}
+#studioList code{font:13px/1.5 var(--mono);user-select:text;overflow-wrap:anywhere;white-space:pre-wrap}
+#studioList span{color:var(--muted)}
+#studioList [aria-current] code,#studioList strong{color:var(--mint)}
+#studioList strong,#studioList button{justify-self:end}
+#studioList button{font-size:13px;padding:6px 11px;color:#ffb1ab}
+#studioDialog #studioNotice{color:#ffb1ab;margin-bottom:0}
+#studioNotice:empty{display:none}
 #guestPanel pre{user-select:text;margin:0;padding:12px 14px;background:#10151a;border:1px solid var(--line);border-radius:9px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;tab-size:4;font:13px/1.55 var(--mono)}
 #guestRequest{max-height:18vh}
 #guestPanel #guestRequest.pair{font:600 19px/1.4 var(--mono);color:var(--mint);text-align:center;letter-spacing:1px}
@@ -242,7 +261,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <ol><li>Вставь код в поле на компьютере, с которого отправляешь.</li>
 <li>На втором компьютере нажми «Принимать». На первом нажми «Передать».</li>
 <li>Дождись завершения на обоих компьютерах. На втором нажми «Копировать» и вставь код в редактор или чат.</li></ol>
-<p>Во время передачи приложение заменяет содержимое буфера обмена на обоих компьютерах. Для подтверждения пакетов копирование должно работать в обе стороны. Передавай только разрешённый код без паролей и ключей. За один раз можно отправить до 256 КиБ текста.</p>
+<p>Во время передачи приложение заменяет содержимое буфера обмена на обоих компьютерах. Для подтверждения пакетов копирование должно работать в обе стороны. Передавай только разрешённый код без паролей и ключей. Большие тексты передаются частями. При медленном соединении удобнее передавать только изменения.</p>
 </div>
 <section id="exchange" hidden>
 <div id="editorPanel">
@@ -291,8 +310,10 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <p id="guestNotice"></p>
 <div class="row" id="guestFolderRow">
 <div id="guestPath"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg><span id="guestFolder" dir="ltr"></span></div>
+<button id="studioButton" aria-haspopup="dialog" aria-controls="studioDialog" hidden>Папки Studio <span id="studioCount"></span></button>
 <button id="mcpChooseFolder" disabled>Выбрать папку</button>
-<button id="mcpStartEdits" class="primary" disabled>Сессия MCP</button>
+<button id="mcpStartEdits" disabled>Сессия MCP</button>
+<button id="mcpFullAccess" class="primary" aria-describedby="guestNotice" title="Запомнить эту папку и включить автоматический доступ к индексу, правкам и Git, включая push и удаление веток" hidden>Полный доступ + Git</button>
 </div>
 <div class="row" id="guestRememberRow">
 <label id="guestRememberLabel" title="Запомнить путь для ручной сессии. Если поделиться снимком, он сохранится на втором компьютере в зашифрованном виде."><input id="guestRemember" type="checkbox" disabled>Запомнить проект</label>
@@ -352,6 +373,17 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 </footer>
 <div role="alert" id="notice"></div>
 </main>
+<dialog id="studioDialog" aria-labelledby="studioTitle" aria-describedby="studioHint">
+<div class="row"><h2 id="studioTitle">Папки Studio</h2><button id="studioClose" class="slim" autofocus>Закрыть</button></div>
+<p id="studioHint">Разреши доступ только к папкам, которые хочешь привязать к проектам Codex. При автоприёме клиент с доступом к буферу сможет переключаться между ними, читать, менять и удалять файлы без сверки кода.</p>
+<ul id="studioList" aria-label="Разрешённые папки"></ul>
+<div class="row">
+<label><input id="studioGit" type="checkbox">+ Git для новой папки</label>
+<button class="primary" id="mcpAddFolder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Добавить папку</button>
+</div>
+<p>Git разрешает push и удаление веток, включая origin. Чтобы убрать текущую папку, сначала переключись на другой проект в Studio. Отключение автоприёма очистит список. Файлы останутся на месте.</p>
+<p id="studioNotice" role="alert"></p>
+</dialog>
 <dialog id="releaseDialog" aria-labelledby="releaseTitle">
 <div class="row"><h2 id="releaseTitle">Обновления</h2><div class="spacer"></div><button id="releaseClose" class="slim" aria-label="Закрыть" autofocus>Закрыть</button></div>
 <div class="releaseInfo">
@@ -412,7 +444,7 @@ nav button[aria-pressed=true]:disabled{opacity:1}
 <details>
 <summary>Индекс, правки и Git</summary>
 <p>На Ubuntu выбери папку. Для подключения без сверки включи <b>«Автоприём MCP»</b> и вызови <code>start_edit_session</code> в Codex. Ubuntu запомнит папку и будет искать подключение при запуске и после обрыва.</p>
-<p>Включай автоприём только на доверенной ВМ. Любой клиент с доступом к общему буферу сможет работать с индексом, читать, изменять и удалять файлы без подтверждения. Git по умолчанию отключён. Если нужен Git, отметь <b>«+ Git»</b> перед включением автоприёма. Это разрешит в том числе push и удаление веток на origin.</p>
+<p>На доверенной ВМ кнопка <b>«Полный доступ + Git»</b> включает автоприём, индекс, правки и Git для текущей папки. Любой клиент с доступом к общему буферу сможет работать с индексом, читать, изменять и удалять файлы без подтверждения. Полный доступ разрешает push и удаление веток на origin. Чтобы работать без Git, включи только <b>«Автоприём MCP»</b>.</p>
 <p>При автоприёме команда <code>end_edit_session</code> закрывает текущую сессию и снова запускает поиск. Кнопка <b>«Завершить сессию»</b> или смена вкладки приостановит поиск до следующего запуска. Чтобы начать раньше, нажми <b>«Возобновить поиск»</b>. Чтобы отключить автоприём, сними отметку.</p>
 <p>Для ручного подключения нажми <b>«Сессия MCP»</b>. Вызови <code>start_edit_session</code> в Codex, сравни код на обеих сторонах и выбери режим.</p>
 <p><b>Только индекс</b> позволяет искать символы и читать фрагменты актуального кода. У каждого проекта своя база SQLite на Ubuntu. Для обзора вызови <code>project_summary</code>.</p>
@@ -864,9 +896,6 @@ $('releaseCheck').onclick=()=>releaseRequest('updates');
 $('releaseOpen').onclick=()=>releaseRequest('openRelease');
 async function run(action,data={}){
  if(waiting)return;
- if((action==='send'||action==='copy')&&new TextEncoder().encode(data.text).length>262144){
-  $('notice').textContent='За один раз можно передать до 256 КиБ текста.';return
- }
  let active=action!=='state',id=++stamp;
  if(active){waiting=true;$('notice').textContent='';controls()}
  try{
@@ -925,6 +954,48 @@ function createGuestPanel(){
  const panel=$('guestPanel'),heading=$('mcpHeading'),mode=$('guestMode');
  const remember=$('guestRemember'),auto=$('guestAuto'),git=$('guestGit'),notice=$('guestNotice');
  const autoGit=$('guestAutoGit');
+ const studioDialog=$('studioDialog'),studioList=$('studioList'),studioGit=$('studioGit');
+ let studioSignature='';
+ $('studioButton').onclick=()=>{
+  studioGit.checked=false;
+  $('studioNotice').textContent='';
+  studioDialog.showModal()
+ };
+ $('studioClose').onclick=()=>studioDialog.close();
+ $('mcpAddFolder').onclick=async()=>{
+  await dispatch('mcpAddFolder',{git:studioGit.checked});
+  studioGit.checked=false
+ };
+ function renderStudio(studio){
+  $('studioButton').hidden=!studio;
+  if(!studio&&studioDialog.open)studioDialog.close();
+  const signature=JSON.stringify(studio);
+  if(signature===studioSignature)return;
+  studioSignature=signature;
+  studioList.replaceChildren();
+  if(!studio)return;
+  $('studioCount').textContent=studio.folders.length;
+  for(const entry of studio.folders){
+   const row=document.createElement('li'),path=document.createElement('code'),badge=document.createElement('span');
+   path.dir='ltr';
+   path.textContent=entry.path;
+   badge.textContent=entry.git?'+ Git':'Без Git';
+   row.append(path,badge);
+   if(entry.id===studio.active){
+    row.setAttribute('aria-current','true');
+    const active=document.createElement('strong');
+    active.textContent='Текущая';
+    row.append(active)
+   }else{
+    const remove=document.createElement('button');
+    remove.textContent='Отозвать';
+    remove.setAttribute('aria-label','Отозвать доступ к '+entry.path);
+    remove.onclick=()=>dispatch('mcpRemoveFolder',{folderId:entry.id});
+    row.append(remove)
+   }
+   studioList.append(row)
+  }
+ }
  const permissions={
   index:{label:'Только индекс',action:'mcpEnableIndex',
    text:'Ubuntu создаст индекс C/C++. Codex сможет читать фрагменты кода и сведения о проекте через буфер. Изменять файлы нельзя.'},
@@ -948,6 +1019,8 @@ function createGuestPanel(){
   review:'Проверь снимок проекта',reviewChange:'Проверь правку на Ubuntu'
  };
  function describe(s){
+  if(ready()&&folder&&!autoGit.checked)
+   return '«Полный доступ + Git» запомнит эту папку и включит автоприём. Любой клиент с общим буфером сможет читать и менять код, удалять файлы и ветки, выполнять push без подтверждений. Для работы без Git включи только «Автоприём MCP».';
   if(s.auto||ready()&&folder){
    const rights=autoGit.checked?'Git разрешает push и удаление веток, включая origin.':'Git отключён.';
    return 'Автоприём запоминает папку и ищет сессию при запуске и после обрыва. Любой клиент с общим буфером получит индекс и сможет читать, менять и удалять файлы без сверки кода. '+rights+' Включай только на доверенной ВМ.'
@@ -999,11 +1072,11 @@ function createGuestPanel(){
   $('indexLabel').textContent=label;
   showIndex()
  }
- const commands=['mcpChooseFolder','mcpForgetFolder','mcpAutoOn','mcpProbe','mcpStartEdits','mcpListen','mcpListenChange',
+ const commands=['mcpFullAccess','mcpChooseFolder','mcpForgetFolder','mcpAutoOn','mcpProbe','mcpStartEdits','mcpListen','mcpListenChange',
   'mcpPrepare','mcpPreview','mcpApprove','mcpDecline','mcpApplyChange','mcpShare','mcpCancel','guestAllow'];
  function enable(){
   const s=current,lock=pending||retry;
-  const needsFolder=['mcpStartEdits','mcpAutoOn','mcpListen','mcpListenChange','mcpPrepare','mcpShare','guestAllow','mcpApplyChange'];
+  const needsFolder=['mcpFullAccess','mcpStartEdits','mcpAutoOn','mcpListen','mcpListenChange','mcpPrepare','mcpShare','guestAllow','mcpApplyChange'];
   for(const id of commands)$(id).disabled=(id==='mcpCancel'?pending:lock)||$(id).hidden||
    (!folder&&needsFolder.includes(id));
   $('guestAllow').disabled||=!s.request||!s.message;
@@ -1015,6 +1088,8 @@ function createGuestPanel(){
   remember.disabled=lock||!folder;
   auto.disabled=lock||!folder||(!ready()&&!s.auto);
   autoGit.disabled=lock||!folder||autoEnabled||!ready();
+  $('studioButton').disabled=studioGit.disabled=$('mcpAddFolder').disabled=lock||!autoEnabled;
+  all('#studioList button',button=>button.disabled=lock);
   controls()
  }
  // Keep focus, scroll and selection stable while the user is reviewing source.
@@ -1038,6 +1113,7 @@ function createGuestPanel(){
   savedFolder=reply.savedFolder;
   if(autoEnabled||reply.autoEnabled)autoGit.checked=reply.autoEnabled===true&&reply.autoGit===true;
   auto.checked=autoEnabled=reply.autoEnabled===true;
+  renderStudio(reply.studio);
   $('guestFolder').textContent=folder||'Папка не выбрана';
   const p=s.phase,confirm=p==='confirmEdits',editing=p==='editing',review=p==='review';
   const preview=p==='preview',change=p==='reviewChange',asking=p==='request';
@@ -1049,6 +1125,9 @@ function createGuestPanel(){
   if(confirm){
    if(changed){mode.value='both';git.checked=true}
    describePermissions()
+  }else if(reply.studio?.folders.length>1&&(ready()||s.auto)&&(!ready()||reply.autoGit)){
+   const rights=reply.autoGit?'с Git':'без Git';
+   notice.textContent='Клиент с доступом к буферу может читать и менять файлы во всех разрешённых папках. Текущая папка '+rights+'. Отключение автоприёма очистит список. Для паузы останови поиск или заверши сессию.'
   }else notice.textContent=describe(s);
   panel.classList.toggle('reviewing',reviewing);
   $('guestFolderRow').hidden=p==='probing';
@@ -1056,6 +1135,7 @@ function createGuestPanel(){
    $('guestRememberLabel').hidden=$('mcpPrepare').hidden=$('mcpListen').hidden=$('mcpListenChange').hidden=!ready();
   $('guestRememberRow').hidden=!ready()&&!s.auto;
   $('mcpAutoOn').hidden=!ready()||!autoEnabled;
+  $('mcpFullAccess').hidden=!ready()||!folder||!!reply.autoGit;
   $('mcpForgetFolder').hidden=!ready()||!savedFolder;
   $('mcpPreview').hidden=!asking;
   $('mcpDecline').hidden=!asking&&!preview&&!change;
@@ -1080,22 +1160,23 @@ function createGuestPanel(){
   $('mcpList').hidden=$('mcpLogFoot').hidden=$('guestLogTitle').hidden=reviewing;
   const log=s.log||[],signature=JSON.stringify(log);
   if(signature!==logCache)logCache=renderMcpLog(log)?'':signature;
-  if(reply.nativeNotice)$('notice').textContent=reply.nativeNotice;
+  if(reply.nativeNotice)$(studioDialog.open?'studioNotice':'notice').textContent=reply.nativeNotice;
   indexButton(s);
   if(changed&&reviewing)$(change||preview?'mcpDecline':'mcpCancel').focus()
  }
  // A late poll must never replace a newer decision or a different tab.
- async function dispatch(action){
+ async function dispatch(action,fields={}){
   if(pending||$('mcpPanel').hidden)return false;
   clearTimeout(logTimer);
   const version=++logVersion,command=action!=='mcpState';
   if(command){
    pending=true;
    $('notice').textContent='';
+   $('studioNotice').textContent='';
    enable()
   }
   try{
-   const payload=action==='mcpAutoOn'?{git:autoGit.checked}:action.startsWith('mcpEnable')?{remember:remember.checked}:{};
+   const payload=action==='mcpAutoOn'?{git:autoGit.checked}:action.startsWith('mcpEnable')?{remember:remember.checked}:fields;
    const reply=await request(action,payload);
    if(version!==logVersion)return false;
    if(!reply?.mcp?.phase||reply.error)throw Error();

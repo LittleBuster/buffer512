@@ -314,7 +314,43 @@ test('restore uses the index or a chosen commit, retains backups and preserves G
   assert.equal(git('show',':main.c'),'int staged;');
 });
 
-test('restore preflights every path, symlink, size and backup permission before replacing any file',async t=>{
+test('stage, restore and commit large UTF-8 blobs without truncating the source or its backup',async t=>{
+  const {at,write,read,git,call}=await fixture(t);
+  const paths=['main.c','empty.c'];
+  const original=('// Тест '+'x'.repeat(120)+'\n').repeat(32768)+'int last;';
+  assert.ok(Buffer.byteLength(original)>4*1024*1024);
+  write('main.c',original);
+  write('empty.c','');
+  await call('git_stage',{paths});
+  const staged=git('rev-parse',':main.c');
+  const changed='// changed\r\n'.repeat(100000);
+  write('main.c',changed);
+  fs.unlinkSync(at('empty.c'));
+  await call('git_restore',{paths});
+  assert.equal(read('main.c'),original);
+  assert.equal(read('empty.c'),'');
+  const [backup]=fs.readdirSync(at('.buffer512-trash'));
+  assert.equal(read('.buffer512-trash/'+backup+'/main.c'),changed);
+  await call('git_commit',{message:'Large source'});
+  assert.equal(git('rev-parse','HEAD:main.c'),staged);
+});
+
+test('commit checks every staged batch even when the total exceeds 8 MiB',async t=>{
+  const {write,git,refused,call,initial}=await fixture(t);
+  const paths=['one.c','two.c','z.c'];
+  const body=('// '+'a'.repeat(124)+'\n').repeat(24576);
+  for(const path of paths)write(path,'// '+path+'\n'+body+(path==='z.c'?'\0':''));
+  git('add','--',...paths);
+  const args={message:'Large staged batch'};
+  await refused('git_commit',args);
+  assert.equal(git('rev-parse','HEAD'),initial);
+  write('z.c',body);
+  git('add','--','z.c');
+  await call('git_commit',args);
+  assert.equal(git('rev-parse','HEAD^'),initial);
+});
+
+test('restore preflights every path, symlink, source text and backup permission before replacing any file',async t=>{
   const {at,write,read,commit,refused,git}=await fixture(t);
   commit('second.c','int good;\n','Second');
   write('main.c','int keep;\n');
@@ -326,7 +362,7 @@ test('restore preflights every path, symlink, size and backup permission before 
   await refused('git_restore',{paths});
   assert.equal(read('main.c'),'int keep;\n');
   fs.unlinkSync(at('second.c'));
-  write('second.c','z'.repeat(97*1024));
+  write('second.c','not a text file\0');
   await refused('git_restore',{paths});
   assert.equal(read('main.c'),'int keep;\n');
   write('second.c','int keep2;\n');
@@ -376,6 +412,34 @@ test('Git status, diff, stages, commits and history use the selected repository 
   assert.match(await call('git_log',{path:'main.c',limit:1}),/Изменение main\.c/);
   assert.match(await call('git_log',{branch:'main',limit:1,offset:1}),/Initial fixture/);
   assert.match(await call('git_reflog',{limit:3}),/Изменение main\.c/);
+});
+
+test('stage and unstage complete collections and commit more than 1024 distinct blobs',async t=>{
+  const {call,write,git}=await fixture(t);
+  // Fits the MCP request, but needs more than one read-only argv group.
+  const paths=Array.from({length:1025},(_,i)=>'x'.repeat(52)+'-'+i+'.c');
+  for(const [i,path] of paths.entries())write(path,'int value_'+i+';\n');
+  await call('git_stage',{paths});
+  assert.equal(git('diff','--cached','--name-only').split('\n').length,paths.length);
+  await call('git_unstage',{paths});
+  assert.equal(git('diff','--cached','--name-only'),'');
+  await call('git_stage',{paths});
+  await call('git_commit',{message:'Many sources'});
+  assert.equal(git('ls-tree','--name-only','HEAD').split('\n').length,paths.length+1);
+});
+
+test('stash and restore work on more than 100 files without omitting any path',async t=>{
+  const {call,write,git,at,read}=await fixture(t);
+  const paths=Array.from({length:101},(_,i)=>'unit-'+i+'.c');
+  for(const path of paths)write(path,'// '+path+'\n');
+  git('add','--',...paths);
+  git('commit','-qm','Initial sources');
+  for(const path of paths)write(path,'// changed\n');
+  await call('git_stash',{action:'save'});
+  assert.equal(git('diff','--name-only'),'');
+  for(const path of paths)fs.unlinkSync(at(path));
+  await call('git_restore',{paths});
+  for(const path of paths)assert.equal(read(path),'// '+path+'\n');
 });
 
 test('large diffs respect the UTF-8 byte limit and cancelled commands leave the index clean',async t=>{
