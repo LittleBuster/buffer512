@@ -754,7 +754,10 @@ test('Ubuntu revocation during progress clears the watch and stops further probe
 });
 
 test('signed session applies a tiny patch to a 109 KiB file and carries changes over 256 KiB',async t=>{
-  const f=fixture(t,{runEdit:require('./advanced-edits.cjs').runEdit,timing:{total:10000}});
+  // The guest validates the enlarged file after each of 80 replacements.
+  // Allow for that work before the first reply, independently of the call deadline.
+  const f=fixture(t,{runEdit:require('./advanced-edits.cjs').runEdit,
+    timing:{wait:10_000,total:15_000}});
   const path='main.c',first='int flags;\n';
   const rest=' '.repeat(109*1024-first.length);
   fs.writeFileSync(f.path,first+rest);
