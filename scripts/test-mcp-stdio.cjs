@@ -114,10 +114,10 @@ async function main(){
       'start_edit_session','end_edit_session','project_status','check_connection','open_project','close_project',
       'create_file','edit_file','rename_file','delete_file','create_directory','remove_directory',
       'project_summary','project_tree','file_outline','get_function','get_struct','get_callers','get_callees',
-      'get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition',
-      'copy_file','append_file','edit_lines',...require('../work/git-tools.cjs').gitTools.map(t=>t.name),
-      ...require('../work/dev-tools.cjs').extraTools.map(t=>t.name)]);
-    assert.equal(new Set(tools.map(t=>t.name)).size,93);
+      'get_dependencies','get_references','get_changes','read_source','file_info','search_code','find_definition','read_ranges','search_regex',
+      'copy_file','append_file','edit_lines',...require('../dist/git/git-tools.cjs').gitTools.map(t=>t.name),
+      ...require('../dist/mcp/dev-tools.cjs').extraTools.map(t=>t.name)]);
+    assert.equal(new Set(tools.map(t=>t.name)).size,110);
     assert.equal(fs.readFileSync(board,'utf8'),'');
     assert.equal((await guest('mcpListen',project)).phase,'waiting');
     const pending=mac('tools/call',{name:'read_file',arguments:{path,start_line:2,end_line:99},

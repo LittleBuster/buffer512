@@ -4,12 +4,12 @@
 const fs=require('node:fs');
 const {join}=require('node:path');
 const {createInterface}=require('node:readline');
-const load=name=>require(join(process.env.CLIP512_TEST_ASAR||join(__dirname,'..'),name));
+const load=name=>require(join(process.env.CLIP512_TEST_ASAR||join(__dirname,'..'),'dist',name));
 const {makeBoard}=load('desktop/clipboard.cjs');
 const {serveHost}=load('desktop/host.cjs');
 const {createGuestApp}=load('desktop/guest.cjs');
-const {makeNativeClipboard}=load('work/native.cjs');
-const {makeStore}=load('work/profile.cjs');
+const {makeNativeClipboard}=load('transport/native.cjs');
+const {makeStore}=load('transport/profile.cjs');
 const {folderStore}=load('desktop/folder.cjs');
 const platform=process.argv[2];
 const home=process.cwd();

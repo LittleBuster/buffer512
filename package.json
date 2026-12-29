@@ -6,10 +6,14 @@
   "private": true,
   "description": "Синхронизация буфера, передача кода и MCP для удалённого рабочего стола",
   "author": "LittleBuster",
-  "main": "desktop/main.cjs",
-  "engines": { "node": ">=24" },
+  "main": "dist/desktop/main.cjs",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
-    "start": "electron .",
+    "build": "node scripts/compile.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p src/renderer/tsconfig.json --noEmit",
+    "start": "npm run build && electron .",
     "test": "bash scripts/test.sh",
     "dist:mac": "node scripts/build.cjs mac",
     "dist:win": "node scripts/build.cjs win",
@@ -20,7 +24,9 @@
   },
   "devDependencies": {
     "@electron/asar": "3.4.1",
+    "@types/node": "24.19.5",
     "electron": "45.8.2",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "typescript": "5.9.3"
   }
 }

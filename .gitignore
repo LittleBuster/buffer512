@@ -1,4 +1,7 @@
 outputs/
+/dist/
+/tests/mock-board-*/
+/tests/transport/profile-test-*/
 node_modules/
 __pycache__/
 work/Clip512

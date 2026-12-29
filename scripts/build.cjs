@@ -10,7 +10,8 @@ const output=path.join(root,'outputs');
 const {productName}=require('../package.json');
 const nsis='1.2.1';
 const icon='assets/desktop.png';
-const modules=['desktop/*.cjs','work/*.cjs','!work/*-test.cjs','!work/ui-electron-smoke.cjs','work/ui.html','assets/clip512.png'];
+const renderer=['ui.html','ui.css','ui.js','error-log.css','error-help.js','error-log.js'].map(file=>'dist/renderer/'+file);
+const modules=['dist/**/*.cjs',...renderer,'assets/clip512.png'];
 const linuxAssets=['clangd','clang-format','llvm-licenses','SHA256SUMS'];
 
 // A developer may already have the official runtime in npm Electron's cache.
@@ -52,6 +53,7 @@ async function main(target,flag,...other){
      target==='mac'&&!['x64','arm64'].includes(arch))throw Error('Use mac [--arm64|--x64], linux or win');
   const version=(await fs.readFile('VERSION','utf8')).trim();
   assert.match(version,/^\d+\.\d+\.\d+$/);
+  require('./compile.cjs').compile();
   await fs.mkdir(output,{recursive:true});
   if(target==='linux')execFileSync('python3',['scripts/prepare-llvm.py','outputs/llvm'],{stdio:'inherit'});
   const targets={
@@ -74,10 +76,11 @@ async function main(target,flag,...other){
         const manifest=JSON.parse(extractFile(asar,'package.json'));
         assert.equal(manifest.version,version);
         assert.equal(manifest.productName,'Buffer512');
-        for(const entry of [manifest.main,'desktop/preload.cjs','desktop/services.cjs','desktop/worker.cjs',
-            'work/ui.html','work/mcp-session.cjs','work/project-index.cjs','assets/clip512.png'])
+        for(const entry of [manifest.main,'dist/desktop/preload.cjs','dist/desktop/services.cjs','dist/desktop/worker.cjs',
+            ...renderer,'dist/shared/read-exchange-log.cjs',
+            'dist/mcp/mcp-session.cjs','dist/project/project-index.cjs','assets/clip512.png'])
           assert.ok(files.includes(entry),'Missing packaged file '+entry);
-        assert.ok(!files.some(file=>file.startsWith('work/')&&file.endsWith('-test.cjs')));
+        assert.ok(!files.some(file=>file.startsWith('src/')||file.startsWith('tests/')));
         if(target==='linux')for(const file of linuxAssets)await fs.access(path.join(resources,'llvm',file));
         if(target==='mac')bundle=path.resolve(resources,'../..');
       },
