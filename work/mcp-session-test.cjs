@@ -228,3 +228,16 @@ test('Cancelling a Mac operation records cancellation and leaves ordinary clipbo
   assert.equal(f.frames.length,0);
   assert.equal(f.activity.list()[0].status,'cancelled');
 });
+
+test('a project snapshot over 256 KiB with over 128 files transfers and reopens intact',async t=>{
+  const f=fixture(t);
+  f.data.files.push(['src/large.c','// '+'a'.repeat(300000)]);
+  for(let i=0;i<130;i++)f.data.files.push(['src/part'+i+'.c','int part'+i+';\n']);
+  await f.review(true);
+  await f.send('mcpShare');
+  await f.call('open_project');
+  await f.wait('done');
+  assert.deepEqual(f.data.stored.files,f.data.files);
+  assert.match(await f.client()('read_file',{path:'src/part129.c'}),/int part129/);
+  assert.ok(f.frames.every(frame=>Buffer.byteLength(frame)<=512));
+});

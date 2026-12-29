@@ -28,9 +28,9 @@ function mockBridge(platform,autoStart){
    mock.autoEnabled=mock.autoGit=false;
    mock.mcp={phase:'idle'}
   }
-  if(action==='mcpAutoOn'){
+  if(action==='mcpAutoOn'||action==='mcpFullAccess'){
    mock.autoEnabled=true;
-   mock.autoGit=msg.git;
+   mock.autoGit=action==='mcpFullAccess'||msg.git;
    mock.savedFolder=mock.folder;
    mock.mcp={phase:'pairing',auto:true}
   }
@@ -94,7 +94,7 @@ async function exercise(platform,autoStart){
    must(!count('mcpAutoOn')&&!count('mcpStartEdits'),'polling never starts sessions');
    return
   }
-  must(by('mcpStartEdits').disabled,'folder required');
+  must(by('mcpStartEdits').disabled&&!seen('mcpFullAccess'),'folder required');
   must(by('guestAuto').disabled&&by('guestAutoGit').disabled,'auto requires folder');
   await click('mcpChooseFolder');
   must(!by('guestFolder').children.length&&by('guestRemember').checked,'folder text');
@@ -146,6 +146,11 @@ async function exercise(platform,autoStart){
   must(window.mock.autoGit===true&&by('guestAutoGit').checked,'resume saved Git mode');
   await click('guestAuto');
   must(!by('guestAutoGit').checked&&!seen('mcpCancel'),'disabling auto revokes Git');
+  checkLayout();
+  await click('mcpFullAccess');
+  must(window.mock.autoGit&&by('guestAuto').checked&&by('guestAutoGit').checked,'one-click full access');
+  must(!seen('guestAllow')&&!seen('mcpFullAccess')&&seen('mcpCancel'),'no follow-up dialog');
+  await click('guestAuto');
   checkLayout();
   for(const [mode,suffix] of [['index','Index'],['edits','Edits'],['both','Both']]){
    for(const git of [false,true]){

@@ -3,6 +3,7 @@
 // The return channel carries one fixed status and a correlation nonce, never
 // file contents, a preview, local error strings or the selected directory.
 const {randomBytes}=require('node:crypto');
+const {maxMessageBytes:LIMIT}=require('./text-capacity.cjs');
 const {setTimeout:pause}=require('node:timers/promises');
 const {validateChange,changeTools}=require('./mcp-tools.cjs');
 const {exchange,stop,decode}=require('./mcp-link.cjs');
@@ -22,9 +23,9 @@ async function sendChange(board,{store,timing={}},name,args,abort,report,event){
   event.rename(summary);
   const nonce=token();
   const data=JSON.stringify({v:1,nonce,name,args});
-  if(Buffer.byteLength(data)>65536)throw Error('Максимальный размер запроса с параметрами — 64 КиБ.');
+  if(Buffer.byteLength(data)>LIMIT)throw Error('Недостаточно памяти для передачи запроса. Раздели изменения на части.');
   if(board.backend==='missing')throw Error('Нет доступа к буферу обмена.');
-  const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??230000)]);
+  const signal=timing.total===undefined?abort:AbortSignal.any([abort,AbortSignal.timeout(timing.total)]);
   const ctx={board,store,timing,signal,platform:'darwin',op:'change'};
   const hint='На Ubuntu открой MCP, выбери папку и нажми «Принять правку».';
   report(hint);
@@ -81,7 +82,7 @@ function createChangeGuest(board,{store,timing={},prepareChange,activity}){
   async function listen(ctx,root){
     try{
       await board.write(ctx.invitation);
-      const {nonce,name,args}=decode(await exchange(ctx,'W512'),['nonce','name','args'],65536);
+      const {nonce,name,args}=decode(await exchange(ctx,'W512'),['nonce','name','args'],LIMIT);
       if(typeof nonce!=='string'||!/^[-_A-Za-z0-9]{16}$/.test(nonce))throw Error('Неверный номер запроса.');
       ctx.nonce=nonce;
       ctx.connected=true;

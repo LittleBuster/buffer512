@@ -101,11 +101,21 @@ test('a replaced parent between inspection and open cannot redirect a read',asyn
   assert.ok(swapped);
 });
 
-test('binary, invalid UTF-8, invisible override controls and oversized files cannot be previewed',async t=>{
-  const {run}=await fixture(t,{'bin.c':'abc\u0000x','bad.c':Buffer.from([0xff]),'big.c':'x'.repeat(1024*1024+1),'bidi.js':'\u202eabc'});
-  for (const path of ['bin.c','bad.c','bidi.js']) await assert.rejects(run('read_file',{path}),/недоступен/);
-  await assert.rejects(run('read_file',{path:'big.c'}),/1 МиБ/);
+test('binary, invalid UTF-8 and invisible override controls cannot be previewed',async t=>{
+  const {run}=await fixture(t,{'bin.c':'abc\u0000x','bad.c':Buffer.from([0xff]),
+    'tail.c':Buffer.concat([Buffer.alloc(1024*1024,32),Buffer.from([0xf0,0x9f])]),'bidi.js':'\u202eabc'});
+  for (const path of ['bin.c','bad.c','tail.c','bidi.js']) await assert.rejects(run('read_file',{path}),/недоступен/);
   assert.match(await run('grep',{query:'abc'}),/^…/);
+});
+
+test('direct reads and grep span large files, split UTF-8 and CRLF boundaries without enlarging replies',async t=>{
+  const text=' '.repeat(17*1024*1024-1)+'🙂\r\nПривет!\r\n';
+  const {run}=await fixture(t,{'big.c':text});
+  assert.equal(await run('read_file',{path:'big.c',start_line:2}),'2: Привет!');
+  assert.equal(await run('grep',{query:'Привет'}),'big.c:2: Привет!');
+  const preview=await run('read_file',{path:'big.c'});
+  assert.ok(Buffer.byteLength(preview)<=32768);
+  assert.match(preview,/Вывод сокращён/);
 });
 
 test('long previews remain within 32 KiB of valid UTF-8, and limits are visible',async t=>{
@@ -192,21 +202,21 @@ test('snapshot size counts exact serialized bytes, JSON escaping and complete fi
   const full=await prepareSnapshot(root);
   assert.equal(Buffer.byteLength(JSON.stringify(full)),budget);
   assert.equal(full[0][1],content);
-  assert.throws(()=>validateSnapshot([['a.c',content+'x']]));
+  assert.ok(validateSnapshot([['a.c',content+'x']]));
   await fs.writeFile(join(root,'a.c'),content+'x');
-  await assert.rejects(prepareSnapshot(root),/подпапку/);
+  assert.equal((await prepareSnapshot(root))[0][1],content+'x');
   const preview=querySnapshot(full,'read_file',{path:'a.c',start_line:2});
   assert.ok(Buffer.byteLength(preview)<=32768);
   assert.match(preview,/Вывод сокращён/);
   await fs.writeFile(join(root,'a.c'),'x'.repeat(1024*1024+1));
-  await assert.rejects(prepareSnapshot(root),/подпапку/);
+  assert.equal((await prepareSnapshot(root))[0][1].length,1024*1024+1);
   await fs.unlink(join(root,'a.c'));
   for (let i=0;i<128;i++) await fs.writeFile(join(root,i+'.c'),'');
   const many=await prepareSnapshot(root);
   assert.equal(many.length,128);
-  assert.throws(()=>validateSnapshot([...many,['extra.c','']]));
+  assert.ok(validateSnapshot([...many,['extra.c','']]));
   await fs.writeFile(join(root,'extra.c'),'');
-  await assert.rejects(prepareSnapshot(root),/подпапку/);
+  assert.equal((await prepareSnapshot(root)).length,129);
 });
 
 test('snapshots reject system roots, empty folders, interrupted reads and partial directory traversal',async t=>{

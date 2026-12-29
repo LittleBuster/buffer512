@@ -2,6 +2,7 @@
 // Manual and trusted-folder sessions both pin a local root and a fresh
 // public key. Reading a snapshot never creates a grant.
 const {randomBytes,generateKeyPairSync,createPublicKey,createHash,sign,verify}=require('node:crypto');
+const {maxMessageBytes:LIMIT}=require('./text-capacity.cjs');
 const {setTimeout:pause}=require('node:timers/promises');
 const {hasResult,summaryFor,allowed}=require('./dev-tools.cjs');
 const {cacheKey,makeCache,createMeter,encodeResult,decodeResult}=require('./session-transfer.cjs');
@@ -100,8 +101,8 @@ function createEditClient(board,{store,indexMonitor,timing={}}){
     const q={v:1,n:s.n+1,nonce:nonce(),name,args};
     if(previous)q.base=previous.digest;
     const data=signed(s,q);
-    if(Buffer.byteLength(data)>65536)throw Error('Размер запроса с параметрами больше 64 КиБ.');
-    const signal=AbortSignal.any([abort,AbortSignal.timeout(timing.total??230000)]);
+    if(Buffer.byteLength(data)>LIMIT)throw Error('Недостаточно памяти для передачи запроса. Раздели изменения на части.');
+    const signal=timing.total===undefined?abort:AbortSignal.any([abort,AbortSignal.timeout(timing.total)]);
     const ctx={id:s.id,board,signal,timing:{wait:mcpTimeout,...timing},store,platform:'darwin',op:'change',connected:true,meter:s.meter};
     let sent=false,receipt;
     try{
@@ -297,7 +298,7 @@ function createEditGuest(board,options){
       try{raw=await exchange(ctx,'W512')}
       catch(error){await restart(error);continue}
       if(ctx!==active)return;
-      const q=decode(raw,['n','nonce','name','args','sig'],65536,['base']);
+      const q=decode(raw,['n','nonce','name','args','sig'],LIMIT,['base']);
       if('base' in q&&(typeof q.base!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(q.base)))throw invalid();
       if(!valid(q.nonce)||typeof q.sig!=='string'||!/^[-_A-Za-z0-9]{86}$/.test(q.sig)||
         !verify(null,message(ctx.id,q),ctx.publicKey,Buffer.from(q.sig,'base64url')))throw invalid();

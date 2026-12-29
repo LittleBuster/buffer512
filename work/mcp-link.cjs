@@ -1,7 +1,7 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
 const {setTimeout:pause}=require('node:timers/promises');
-const {createApp,transferTimeout}=require('./protocol.cjs');
+const {createApp,transferTimeout,LIMIT}=require('./protocol.cjs');
 const {validate}=require('./mcp-tools.cjs');
 const {answerIndex}=require('./index-monitor.cjs');
 const {describe}=require('./mcp-activity.cjs');
@@ -78,7 +78,7 @@ async function exchange(ctx,tag,sendText){
       if(profile)for(const d of [profile.up,profile.down])d.packet=Math.min(512,d.packet);
       return profile;
     }},
-    receiveLimit:tag==='Q512'?maxRequest:tag==='W512'?65536:tag==='I512'?32768:['E512','R512'].includes(tag)?512:
+    receiveLimit:tag==='Q512'?maxRequest:tag==='W512'||(tag==='J512'&&ctx.op==='share')?LIMIT:tag==='I512'?32768:['E512','R512'].includes(tag)?512:
       (tag==='H512'||tag==='K512'||(tag==='J512'&&ctx.op==='check'))?512:200000
   });
   signal.throwIfAborted();

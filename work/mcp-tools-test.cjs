@@ -52,15 +52,15 @@ test('session-only changes have strict discovery schemas and do not leak text or
   }
 });
 
-test('copy and append enforce relative paths, distinct names and UTF-8 byte limits',()=>{
+test('copy and append enforce relative paths, distinct names and valid UTF-8 fragments of arbitrary size',()=>{
   for(const bad of ['./a.c','/tmp/a.c','..','.buffer512-trash/a.c','a//b.c','a\\b','a:b','a/\0.c',
     'a/'.repeat(32)+'b.c','а'.repeat(128)]){
     for(const key of ['path','new_path'])
       assert.throws(()=>validateChange('copy_file',{...cases.copy_file,[key]:bad}));
   }
   assert.throws(()=>validateChange('copy_file',{path,new_path:path}));
-  assert.ok(validateChange('append_file',{path,content:'ю'.repeat(16384)}));
-  for(const content of ['',null,'\r\n','\u202e','\0','\ud800','ю'.repeat(16385)])
+  assert.ok(validateChange('append_file',{path,content:'ю'.repeat(106000)}));
+  for(const content of ['',null,'\r\n','\u202e','\0','\ud800'])
     assert.throws(()=>validateChange('append_file',{path,content}));
   assert.ok(validateChange('create_file',{path,content:''}));
 });
@@ -68,11 +68,12 @@ test('copy and append enforce relative paths, distinct names and UTF-8 byte limi
 test('edit_lines allows deletion and insertion before line 1, but rejects empty insertion and malformed ranges',()=>{
   const check=patch=>validateChange('edit_lines',{...lines,...patch});
   assert.ok(check({new_text:''}));
+  assert.ok(check({new_text:'🍏'.repeat(8193)}));
   assert.ok(check({end_line:0}));
   assert.ok(check({start_line:40,end_line:39,expected_sha256:'A1'.repeat(32)}));
   for(const patch of [{start_line:0},{start_line:4},{end_line:-1},{end_line:'2'},{end_line:1.5},
     {end_line:0,new_text:''},{end_line:10000001},{start_line:null},{start_line:NaN},
-    {new_text:'\r\n'},{new_text:'🍏'.repeat(8193)}])assert.throws(()=>check(patch));
+    {new_text:'\r\n'}])assert.throws(()=>check(patch));
   for(const expected_sha256 of [null,7,'','x'.repeat(64),'a'.repeat(63),'0'.repeat(65),lines.expected_sha256+'\n'])
     assert.throws(()=>check({expected_sha256}));
 });

@@ -147,3 +147,14 @@ test('real clangd answers types and diagnostics in private VFS, never running pr
   assert.equal(cpp.language,'cpp');
   assert.match(cpp.hover,/double/);
 });
+
+test('conditional analysis covers large translation units and large kernel configurations',async t=>{
+  const {query,write}=await fixture(t);
+  write('.config','#'+' '.repeat(1024*1024)+'\nCONFIG_LARGE=y\n');
+  write(main,' '.repeat(9*1024*1024)+'\n#ifdef CONFIG_LARGE\nint value;\n#endif\n');
+  const result=await query('get_ifdefs',{path:main});
+  assert.equal(result.config,true);
+  assert.equal(result.items[0].active,true);
+  assert.equal(result.items[0].line,2);
+  assert.equal(result.partial,false);
+});

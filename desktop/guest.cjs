@@ -11,7 +11,7 @@ const {runMemory}=require('../work/project-memory.cjs');
 const {validFolder,studioView,validStudio}=require('./folder.cjs');
 const starts=['mcpListen','mcpListenChange','mcpStartEdits','mcpPrepare','mcpPrepareSaved'];
 const grants=['Index','Edits','Both'].flatMap(mode=>['','Git'].map(git=>'mcpEnable'+mode+git));
-const guestActions=new Set([...starts,...grants,'mcpChooseFolder','mcpForgetFolder','mcpAddFolder','mcpRemoveFolder','mcpAutoOn','mcpAutoOff','mcpState','mcpCancel',
+const guestActions=new Set([...starts,...grants,'mcpChooseFolder','mcpForgetFolder','mcpAddFolder','mcpRemoveFolder','mcpAutoOn','mcpFullAccess','mcpAutoOff','mcpState','mcpCancel',
   'mcpClearLog','mcpProbe','mcpPreview','mcpApprove','mcpDecline','mcpApplyChange','mcpShare']);
 
 function createGuestApp(board,{store,folders,version,activity,timing}){
@@ -120,20 +120,27 @@ function createGuestApp(board,{store,folders,version,activity,timing}){
       }
       action='mcpState';
     }
-    const usesFolder=starts.includes(action)||action==='mcpAutoOn';
+    const full=action==='mcpFullAccess';
+    const usesFolder=starts.includes(action)||action==='mcpAutoOn'||full;
     if(usesFolder||action==='mcpProbe'){
       const current=await transfer({action:'state'});
       if(['sending','receiving','testing'].includes(current.phase))notice='Сначала заверши передачу в редакторе.';
       if(usesFolder&&!folder)notice='Сначала выбери папку проекта.';
       if(notice)action='mcpState';
     }
-    if(action==='mcpAutoOn'){
+    if(action==='mcpAutoOn'||action==='mcpFullAccess'){
       if(!guest.busy()){
         try{
           const rootId=await projectIdentity(folder);
           if(auto&&auto.rootId!==rootId)notice='Папка изменилась. Отключи автоприём и выбери проект заново.';
           else{
-            if(!studio)enableStudio(auto||{rootId,git:git===true});
+            // Full access is a local choice for the displayed folder only.
+            // Keep Studio IDs and other projects' permissions unchanged.
+            if(!studio)enableStudio({rootId,git:full||(auto?.git??(git===true))});
+            else if(full&&!auto.git){
+              configure({...studio,folders:studio.folders.map(item=>
+                item.id===studio.active?{...item,git:true}:item)});
+            }
             remember=false;
             await startAuto();
           }

@@ -173,3 +173,43 @@ test('MCP defaults to all permissions and offers independent control of each gro
   assert.doesNotMatch(config(),/\.tools\.git_(push|commit|rebase)\]/);
   assert.match(config(),/^default_tools_approval_mode = "prompt"$/m);
 });
+
+test('Ubuntu full access targets the selected folder and switches to automatic listening in one click',async()=>{
+  const fragment=html.slice(html.indexOf('function createGuestPanel()'),html.indexOf('const guestUI=guest?'));
+  const elements=new Map();
+  function element(){
+    return {dataset:{},children:[],classList:{add(){},toggle(){},contains(){return false}},
+      replaceChildren(){this.children=[]},append(...nodes){this.children.push(...nodes)},
+      setAttribute(){},removeAttribute(){},focus(){}};
+  }
+  function lookup(id){
+    if(!elements.has(id)){
+      assert.ok(html.includes('id="'+id+'"'),id);
+      elements.set(id,element());
+    }
+    return elements.get(id);
+  }
+  const doc={hidden:false,createElement:element};
+  const calls=[];
+  let folder='',autoEnabled=false;
+  async function request(action){
+    calls.push(action);
+    if(action==='mcpChooseFolder')folder='/fixture/project';
+    if(action==='mcpFullAccess')autoEnabled=true;
+    return {folder,savedFolder:autoEnabled?folder:'',autoEnabled,autoGit:autoEnabled,
+      mcp:autoEnabled?{phase:'pairing',auto:true}:{phase:'idle'}};
+  }
+  const panel=new Function('$','request','document','all','controls','renderMcpLog','indexDialog','setTimeout',
+    'let logTimer,logVersion=0,logCache;'+fragment+'\nreturn createGuestPanel()')
+    (lookup,request,doc,()=>{},()=>{},()=>'',{},()=>{});
+  await panel.watch();
+  assert.ok(lookup('mcpFullAccess').hidden);
+  await lookup('mcpChooseFolder').onclick();
+  assert.equal(lookup('mcpFullAccess').hidden,false);
+  assert.match(lookup('guestNotice').textContent,/push/);
+  await lookup('mcpFullAccess').onclick();
+  assert.deepEqual(calls,['mcpState','mcpChooseFolder','mcpFullAccess']);
+  assert.ok(lookup('guestAuto').checked&&lookup('guestAutoGit').checked);
+  assert.ok(lookup('guestAllow').hidden&&lookup('mcpFullAccess').hidden);
+  assert.equal(lookup('mcpHeading').dataset.phase,'searching');
+});

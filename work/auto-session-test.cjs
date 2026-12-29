@@ -321,3 +321,31 @@ test('v1 auto settings migrate to a stable Studio ID but corrupt lists never cre
   assert.equal((await f.send()).autoEnabled,false);
   assert.equal(f.clip.text,'ordinary text');
 });
+
+test('local full access starts without a code, persists and preserves other Studio grants',async t=>{
+  const f=fixture(t);
+  assert.equal((await f.send('mcpFullAccess')).autoEnabled,false);
+  await f.enable();
+  const second=join(f.home,'second');
+  fs.mkdirSync(second);
+  const prior=(await f.send('mcpAddFolder',{chosen:second})).studio;
+  await f.send('mcpCancel');
+  const full=await f.send('mcpFullAccess');
+  assert.equal(full.autoGit,true);
+  assert.equal(full.studio.active,prior.active);
+  assert.deepEqual(full.studio.folders,[{...prior.folders[0],git:true},prior.folders[1]]);
+  await f.invitation();
+  await f.connect(true);
+  await f.restart();
+  await f.invitation();
+  const call=await f.connect(true);
+  await call('append_file',{path:'main.c',content:'int ok;\n'});
+  assert.equal(fs.readFileSync(f.file,'utf8'),'int flags;\nint ok;\n');
+  await f.send('mcpAutoOff');
+  await f.send('mcpChooseFolder',{chosen:second});
+  const fresh=await f.send('mcpFullAccess');
+  assert.equal(fresh.autoEnabled,true);
+  assert.equal(fresh.autoGit,true);
+  await f.invitation();
+  await f.connect(true);
+});

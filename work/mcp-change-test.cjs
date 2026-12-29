@@ -95,7 +95,7 @@ test('one invitation, local review and explicit approval are required for each d
   assert.equal(f.clip.text,'ordinary text');
   assert.equal((await f.listen()).phase,'waiting');
   assert.equal((await f.send('mcpApplyChange')).phase,'waiting');
-  const content=example.content+'// '+randomBytes(4500).toString('hex')+' Пример 🍏\n';
+  const content=example.content+'// '+randomBytes(4500).toString('hex')+'x'.repeat(109*1024)+' Пример 🍏\n';
   const task=f.call('create_file',{...example,content});
   const review=await f.wait('reviewChange');
   assert.match(review.request,/main\.c/);
@@ -296,7 +296,7 @@ test('a receipt from another request cannot report success',async t=>{
   await task;
 });
 
-test('change contracts reject invalid paths, control characters, surprises and byte overflow locally',async t=>{
+test('change contracts reject invalid paths, control characters, and surprises locally',async t=>{
   const f=fixture(t);
   const valid={
     create_file:example,edit_file:{path:'a.c',old_text:'x',new_text:'y'},
@@ -310,9 +310,9 @@ test('change contracts reject invalid paths, control characters, surprises and b
     for(const bad of [{path:'../other'},{path:'/tmp/test.c'},{path:'a\\b.c'},{extra:true}])
       assert.throws(()=>validateChange(name,{...valid[name],...bad}));
   }
-  for(const content of ['a\0b','\u202e','x\r\n','🍏'.repeat(8193)])
+  for(const content of ['a\0b','\u202e','x\r\n'])
     await assert.rejects(f.call('create_file',{...example,content}));
-  await assert.rejects(f.call('edit_file',{path:'a.c',old_text:'x'.repeat(32768),new_text:'y'.repeat(32768)}),/64 КиБ/);
+  assert.ok(validateChange('edit_file',{path:'a.c',old_text:'x'.repeat(32768),new_text:'y'.repeat(32768)}));
   assert.equal(f.clip.text,'ordinary text');
   assert.equal(f.calls.prepare,0);
 });

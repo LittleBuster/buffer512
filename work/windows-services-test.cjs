@@ -119,7 +119,7 @@ test('Electron 45 unavailable or failed async encryption never falls back to syn
 test('Storage rejects invalid snapshots, malformed tokens, damaged ciphertext and oversized files',async t=>{
   const {app,root,project,keys}=fixture(t);
   for(const value of [null,{}, {...snapshot,v:2},{...snapshot,created:0},
-    {...snapshot,files:[['../private.c','x']]},{...snapshot,files:[['x.c','я'.repeat(100001)]]}]){
+    {...snapshot,files:[['../private.c','x']]}]){
     await assert.rejects(app.vault.save(value),failure);
   }
   await assert.rejects(app.saveToken('123'),failure);
@@ -128,7 +128,7 @@ test('Storage rejects invalid snapshots, malformed tokens, damaged ciphertext an
   await assert.rejects(createServices(root,keyring(),'win32').vault.load(),failure);
   const original=fs.readFileSync(project);
   const {result}=await keys.decryptStringAsync(original);
-  for(const text of ['{',JSON.stringify({...snapshot,v:0}),' '.repeat(200001)+JSON.stringify(snapshot)]) {
+  for(const text of ['{',JSON.stringify({...snapshot,v:0})]) {
     const bad=await keys.encryptStringAsync(result.replace(JSON.stringify(snapshot),text));
     fs.writeFileSync(project,bad);
     await assert.rejects(app.vault.load(),failure);
@@ -323,4 +323,11 @@ test('Mac legacy login respects opt-in and logout, viewer status only inspects p
   system.processes+='/Applications/Viewer512.app/Contents/MacOS/Viewer512\n';
   assert.equal(await app.viewer(),'detected');
   assert.ok(!JSON.stringify(calls).includes(token));
+});
+
+test('snapshot storage retains large valid UTF-8 data across save and load',async t=>{
+  const {app}=fixture(t);
+  const large={...snapshot,files:[['x.c','я'.repeat(200001)]]};
+  await app.vault.save(large);
+  assert.deepEqual(await app.vault.load(),large);
 });

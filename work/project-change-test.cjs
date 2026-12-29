@@ -156,20 +156,19 @@ test('reject binary, non-UTF-8, unsafe control characters and private keys even 
   assert.equal(await read('main.c'),'old');
 });
 
-test('96 KiB is a byte limit for existing files, proposed text and full previews',async t=>{
-  const fits='🙂'.repeat(96*1024/4);
-  const {plan,read}=await fixture(t,{'big.c':fits+'x'});
-  await assert.rejects(plan('delete_file','big.c'),/96 КиБ/);
-  await assert.rejects(plan('rename_file','big.c',{new_path:'new.c'}),/96 КиБ/);
-  await assert.rejects(plan('create_file','new.c',{content:fits+'x'}),/96 КиБ/);
-  const create=await plan('create_file','new.c',{content:fits});
-  assert.ok(create.preview.includes(fits));
+test('create, edit, rename and delete UTF-8 sources larger than the former edit and index limits',async t=>{
+  const large='🙂'.repeat(1024*1024/4+1);
+  const {plan,read,at}=await fixture(t);
+  const create=await plan('create_file','new.c',{content:large});
+  assert.ok(create.preview.includes(large));
   await create.apply();
-  await assert.rejects(plan('edit_file','new.c',{old_text:fits,new_text:fits+'x'}),/96 КиБ/);
-  const edit=await plan('edit_file','new.c',{old_text:fits,new_text:'a'.repeat(96*1024)});
-  assert.ok(edit.preview.includes(fits)&&edit.preview.includes('a'.repeat(96*1024)));
+  const edit=await plan('edit_file','new.c',{old_text:large,new_text:large+'x'});
+  assert.ok(edit.preview.includes(large+'x'));
   await edit.apply();
-  assert.equal(await read('new.c'),'a'.repeat(96*1024));
+  await (await plan('rename_file','new.c',{new_path:'big.c'})).apply();
+  assert.equal(await read('big.c'),large+'x');
+  await (await plan('delete_file','big.c')).apply();
+  await missing(at('big.c'));
 });
 
 test('nonempty directories, including hidden files and newly added files, cannot be removed',async t=>{
@@ -357,7 +356,7 @@ test('append_file adds literal text without a separator, retains permissions and
   await assert.rejects(prepareChange(root,'append_file',{path:'a.c',content}));
   for(const bad of ['',undefined,'\0','-----BEGIN OPENSSH PRIVATE KEY-----'])await assert.rejects(append(bad));
   await assert.rejects(append('x','missing.c'));
-  await assert.rejects(append('x','full.c'),/96 КиБ/);
+  assert.ok(await append('x','full.c'));
   await fs.chmod(at('a.c'),0o751);
   const change=await append(content);
   assert.equal(await read('a.c'),before);
@@ -418,7 +417,7 @@ test('edit_lines rejects stale hashes, unsafe content, invalid ranges, no-ops an
     await assert.rejects(edit({start_line,end_line}),/диапазон/);
   for(const new_text of ['a','\0','\u202e','-----BEGIN PRIVATE KEY-----'])await assert.rejects(edit({new_text}));
   await assert.rejects(edit({end_line:0,new_text:''}));
-  await assert.rejects(edit({path:'big.c',expected_sha256:digest(await read('big.c')),new_text:'xx'}),/96 КиБ/);
+  assert.ok(await edit({path:'big.c',expected_sha256:digest(await read('big.c')),new_text:'xx'}));
   const change=await edit({});
   await fs.writeFile(at('a.c'),'a\nb\n');
   await assert.rejects(change.apply());
@@ -515,7 +514,7 @@ test('an automatic change requires the pinned root at prepare and again at apply
   await assert.rejects(projectIdentity(join(temp,'alias')));
 });
 
-test('an unsafe, redirected or full recovery directory blocks the change without removing old versions',async t=>{
+test('a redirected recovery directory blocks edits but the 257th backup succeeds without pruning',async t=>{
   const {root,temp,at,read}=await fixture(t,{'a.c':'old'});
   const options=await session(root);
   async function blocked(){
@@ -541,8 +540,10 @@ test('an unsafe, redirected or full recovery directory blocks the change without
   await blocked();
   await fs.unlink(at(trash+'/link'));
   for(let i=0;i<256;i++)await fs.mkdir(at(trash+'/old-'+i),{mode:0o700});
-  await blocked();
-  assert.equal((await fs.readdir(at(trash))).length,256);
+  const edit=await prepareChange(root,'edit_file',{path:'a.c',...replace},options);
+  await edit.apply();
+  assert.equal(await read('a.c'),'new');
+  assert.equal((await fs.readdir(at(trash))).length,257);
 });
 
 test('a failed backup sync or a replacement of the recovery folder never permits deletion',async t=>{

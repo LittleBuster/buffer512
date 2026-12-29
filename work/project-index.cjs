@@ -6,14 +6,14 @@ const {join,basename}=require('node:path');
 const {homedir}=require('node:os');
 const {createHash}=require('node:crypto');
 const {setTimeout:pause,setImmediate:yieldToIO}=require('node:timers/promises');
-const {openEntry,readSource,relativeParts,isSource}=require('./project.cjs');
+const {openEntry,readSource,relativeParts,isSource,maxSourceBytes}=require('./project.cjs');
 const {projectIdentity}=require('./project-change.cjs');
 const {parseSource}=require('./c-outline.cjs');
 const {validateIndex}=require('./index-tools.cjs');
 const {isAnalysis,validateAnalysis}=require('./analysis-tools.cjs');
 const {analyze}=require('./analysis.cjs');
 const digest=text=>createHash('sha256').update(text).digest('hex');
-const maxFile=1024*1024, maxReply=24000;
+const maxReply=24000;
 const size=value=>Buffer.byteLength(JSON.stringify(value));
 const cFamily=/\.(?:c|h|cc|hh|cpp|hpp|cxx|hxx|inl|inc|ipp|s)$/i;
 const unavailable='Путь или индекс недоступен. Проверь выбранную папку.';
@@ -43,6 +43,7 @@ async function database(root,id,home){
       'CREATE TABLE IF NOT EXISTS meta(revision INTEGER NOT NULL)',
       'INSERT INTO meta SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM meta)',
       'CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY,path TEXT UNIQUE,stamp TEXT,bytes INTEGER,sha TEXT)',
+      'CREATE TABLE IF NOT EXISTS text_only(file INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE)',
       'CREATE TABLE IF NOT EXISTS changes(revision INTEGER,path TEXT,kind TEXT)',
       'CREATE INDEX IF NOT EXISTS change_order ON changes(revision,path)'
     ].join(';'));
@@ -77,7 +78,7 @@ async function withPath(root,path,fn){
 }
 async function currentFile(root,path){
   return withPath(root,path,async node=>{
-    if(node.dir||node.stat.size>maxFile)throw Error(unavailable);
+    if(node.dir)throw Error(unavailable);
     const text=await readSource(node);
     return {text,bytes:node.stat.size,mtime:Math.trunc(node.stat.mtimeMs),sha256:digest(text)};
   });
@@ -97,17 +98,34 @@ function page(items,args,extra={}){
   if(!taken.length&&more)return {error:'Слишком большая строка для передачи.'};
   return {...extra,items:taken,...(more?{nextOffset:offset+taken.length}:{})};
 }
+// Count physical lines in a single pass without allocating an array of
+// every line. A callback can stop early, e.g. after collecting a search page.
+function scanLines(text,visit){
+  let number=0;
+  for(let from=0;from<text.length;){
+    const newline=text.indexOf('\n',from);
+    const to=newline<0?text.length:newline;
+    number++;
+    if(visit?.(number,from,to)===false)break;
+    from=to+1;
+  }
+  return number;
+}
 function sourceRange(src,path,start,end,definition){
-  const lines=src.text.split('\n');
-  if(lines.at(-1)==='')lines.pop();
-  const result={path,sha256:src.sha256,start,lines:lines.length};
-  const last=Math.min(lines.length,end);
-  let stop=last;
-  while(stop>=start&&size(lines.slice(start-1,stop).join('\n'))>maxReply)stop--;
-  if(stop<start&&last>=start)return {...result,error:'Строка длиннее лимита ответа.'};
-  result.end=Math.max(start-1,stop);
-  result.text=lines.slice(start-1,stop).join('\n');
-  if(stop<Math.min(lines.length,definition?.end??lines.length)){
+  const rows=[];
+  let remaining=maxReply-2; // JSON string quotes
+  const lines=scanLines(src.text,(number,from,to)=>{
+    if(number!==start+rows.length||number>end||to-from>remaining)return;
+    const line=src.text.slice(from,to);
+    const cost=size(line)-2+(rows.length?2:0); // escaped LF between lines
+    if(cost<=remaining){rows.push(line);remaining-=cost}
+  });
+  const result={path,sha256:src.sha256,start,lines};
+  if(!rows.length&&start<=lines)return {...result,error:'Строка длиннее лимита ответа.'};
+  const stop=start+rows.length-1;
+  result.end=stop;
+  result.text=rows.join('\n');
+  if(stop<Math.min(lines,definition?.end??lines)){
     if(definition)result.nextOffset=stop-definition.line+1;
     else result.nextLine=stop+1;
   }
@@ -146,7 +164,7 @@ function createIndex(root,{rootId,signal,home=homedir()}){
       // links or keep a list of candidates. Revalidate each entry on use.
       if(!visit&&entry.isFile()){
         const st=await fs.lstat(join(dir.anchor,entry.name)).catch(()=>null);
-        if(st?.isFile()&&st.nlink===1&&st.dev===dir.stat.dev&&st.size<=maxFile)processed++;
+        if(st?.isFile()&&st.nlink===1&&st.dev===dir.stat.dev&&st.size<=maxSourceBytes)processed++;
         continue;
       }
       const node=await openEntry(dir,entry.name).catch(()=>null);
@@ -155,7 +173,7 @@ function createIndex(root,{rootId,signal,home=homedir()}){
         if(node.dir)await walk(node,path+'/',depth+1,visit);
         else if(visit){
           await visit(node,path);
-          if(node.stat.size<=maxFile){
+          if(node.stat.size<=maxSourceBytes){
             processed++;
             // Files can appear or disappear between the two traversals.
             if(processed>total)total=processed;
@@ -196,6 +214,7 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     const drop=db.prepare('DELETE FROM files WHERE path=?');
     const update=db.prepare('UPDATE files SET stamp=?,bytes=? WHERE path=?');
     const insert=db.prepare('INSERT INTO files(path,stamp,bytes,sha) VALUES (?,?,?,?)');
+    const textOnly=db.prepare('INSERT INTO text_only(file) VALUES (?)');
     const sym=db.prepare('INSERT INTO symbols VALUES (?,?,?,?,?,?)');
     const call=db.prepare('INSERT INTO calls VALUES (?,?,?,?)');
     const dep=db.prepare('INSERT INTO deps VALUES (?,?,?)');
@@ -225,25 +244,28 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     }
     async function add(node,path){
       check();
-      if(node.stat.size>maxFile){skipped++;return}
+      if(node.stat.size>maxSourceBytes){skipped++;return}
       const file=find.get(path);
       const mark=stamp(node);
       if(file?.stamp===mark){missing.delete(path);if(!adjust)cached(file.id,1);return}
       let data,outline;
-      try{
-        data=await readSource(node);
-        if(cFamily.test(path))outline=parseSource(data);
-      }catch{skipped++;return}
+      try{data=await readSource(node)}catch{skipped++;return}
       check();
       const sha=digest(data);
       missing.delete(path);
       if(file?.sha===sha){update.run(mark,node.stat.size,path);if(!adjust)cached(file.id,1);return}
+      // Complex C sources can exceed the parser's available memory or
+      // nesting depth. Keep them searchable, with no partial symbol data.
+      if(cFamily.test(path)){
+        try{outline=parseSource(data)}catch(e){if(!(e instanceof RangeError))throw e}
+      }
       if(file){
         if(adjust)cached(file.id,-1);
         drop.run(path);
       }
       const id=insert.run(path,mark,node.stat.size,sha).lastInsertRowid;
       pending.files++;
+      if(!outline&&cFamily.test(path))textOnly.run(id);
       if(outline){
         for(const s of outline.symbols){
           sym.run(id,s.name,s.kind,s.line,s.end,s.signature);
@@ -311,21 +333,23 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     const base=args.path==='.'?'':args.path||'';
     const rows=db.prepare('SELECT path FROM files WHERE ? IS NULL OR path=? OR substr(path,1,length(?)+1)=?||\'/\' ORDER BY path')
       .all(base||null,base,base,base);
-    let offset=args.offset??0,items=[],remaining=32*1024*1024;
+    // Scan one file at a time. Stop for a slow filesystem, not because
+    // earlier files in path order happened to contain many bytes.
+    const deadline=performance.now()+90000;
+    let offset=args.offset??0,items=[];
     for(const {path} of rows){
       check();
-      if(remaining<=0)return page(items,args,{partial:true,hint:'Уточни каталог поиска.'});
+      if(performance.now()>=deadline)return page(items,args,{partial:true,hint:'Уточни каталог поиска.'});
       const src=await currentFile(root,path).catch(()=>null);
       if(!src)continue;
-      remaining-=src.bytes;
-      const lines=src.text.split('\n');
-      for(const [i,line] of lines.entries()){
-        const col=line.indexOf(args.query);
-        if(col<0)continue;
-        if(offset>0){offset--;continue}
-        items.push({path,line:i+1,text:line.slice(Math.max(0,col-80),col+300)});
-        if(items.length>(args.limit??30))return page(items,args);
-      }
+      scanLines(src.text,(number,from,to)=>{
+        const line=src.text.slice(from,to),col=line.indexOf(args.query);
+        if(col<0)return;
+        if(offset>0){offset--;return}
+        items.push({path,line:number,text:line.slice(Math.max(0,col-80),col+300)});
+        return items.length<=(args.limit??30);
+      });
+      if(items.length>(args.limit??30))return page(items,args);
     }
     return page(items,args);
   }
@@ -334,9 +358,10 @@ function createIndex(root,{rootId,signal,home=homedir()}){
     switch(name){
     case 'project_summary':{
       const totals=db.prepare('SELECT count(*) files,coalesce(sum(bytes),0) bytes FROM files').get();
+      const {textOnly}=db.prepare('SELECT count(*) textOnly FROM text_only').get();
       const kinds=db.prepare('SELECT kind,count(*) count FROM symbols GROUP BY kind ORDER BY kind').all();
       const directories=db.prepare("SELECT CASE WHEN instr(path,'/')=0 THEN '.' ELSE substr(path,1,instr(path,'/')-1) END folder,count(*) files FROM files GROUP BY folder ORDER BY files DESC,folder LIMIT 20").all();
-      return {project:basename(root),...totals,kinds,directories,skipped,analysis:'C/C++ lexical',indexStatus:status()};
+      return {project:basename(root),...totals,kinds,directories,skipped,textOnly,analysis:'C/C++ lexical',indexStatus:status()};
     }
     case 'project_tree':{
       const prefix=!args.path||args.path==='.'?'':args.path+'/';
@@ -349,7 +374,8 @@ function createIndex(root,{rootId,signal,home=homedir()}){
       const src=await currentFile(root,args.path);
       if(name==='file_info'){
         const {text,...meta}=src;
-        return {path:args.path,...meta,lines:text.split('\n').length-Number(!text||text.endsWith('\n'))};
+        const fallback=db.prepare('SELECT 1 FROM text_only t JOIN files f ON f.id=t.file WHERE f.path=? AND f.sha=?').get(args.path,src.sha256);
+        return {path:args.path,...meta,lines:scanLines(text),...(fallback?{textOnly:true}:{})};
       }
       const start=args.start_line??1;
       return sourceRange(src,args.path,start,args.end_line??start+99);

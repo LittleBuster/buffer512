@@ -752,3 +752,23 @@ test('Ubuntu revocation during progress clears the watch and stops further probe
   await pause(70);
   assert.equal(f.writes.a.length,sent);
 });
+
+test('signed session applies a tiny patch to a 109 KiB file and carries changes over 256 KiB',async t=>{
+  const f=fixture(t,{runEdit:require('./advanced-edits.cjs').runEdit,timing:{total:10000}});
+  const path='main.c',first='int flags;\n';
+  const rest=' '.repeat(109*1024-first.length);
+  fs.writeFileSync(f.path,first+rest);
+  await f.enable();
+  const patch='--- a/main.c\n+++ b/main.c\n@@ -1 +1 @@\n-int flags;\n+int flags2;\n';
+  assert.equal(JSON.parse(await f.call('apply_patch',{patch})).count,1);
+  assert.equal(fs.readFileSync(f.path,'utf8'),'int flags2;\n'+rest);
+  const added='// большая правка\n'.repeat(17000);
+  assert.ok(Buffer.byteLength(added)>256*1024);
+  await f.call('append_file',{path,content:added});
+  assert.equal(fs.readFileSync(f.path,'utf8'),'int flags2;\n'+rest+added);
+  const result=await f.call('multi_edit',{edits:Array.from({length:80},(_,i)=>({
+    path,old_text:'int flags'+(i+2)+';',new_text:'int flags'+(i+3)+';'
+  }))});
+  assert.equal(JSON.parse(result).count,1);
+  assert.equal(fs.readFileSync(f.path,'utf8'),'int flags82;\n'+rest+added);
+});

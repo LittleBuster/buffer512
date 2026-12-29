@@ -11,7 +11,7 @@ const sample='\t// Тест 👨‍💻 漢字\r\n'+Array.from({length:300},(_,i
 function check(text,packet,width) {
   const {start,chunks,id}=encode(text,packet);
   assert.equal(start,['C512 S',id,chunks.length,Buffer.byteLength(text),digest(text)].join(' '));
-  assert.ok(chunks.length>1&&chunks.length<10000);
+  assert.ok(chunks.length>1);
   assert.ok(Buffer.byteLength(start)<=(packet??512));
   for(let i=0;i<chunks.length;i++){
     const chunk=chunks[i];
@@ -35,12 +35,11 @@ test('uncalibrated mode preserves the legacy width, explicit packet limits reser
   }
 });
 
-test('UTF-8 byte limit produces valid four-digit sequences even at the smallest packet size',()=>{
-  const text=Array.from({length:6500},(_,i)=>digest(String(i))).join('').slice(0,LIMIT);
-  assert.equal(text.length,LIMIT);
-  assert.ok(check(text,112,72)>1000);
+test('large payloads reserve sequence digits even at the smallest supported packet size',()=>{
+  const text=Array.from({length:20000},(_,i)=>digest(String(i))).join('');
+  assert.ok(text.length>256*1024);
+  assert.ok(check(text,112,68)>9999);
   check(text,4096,4056);
-  assert.throws(()=>encode(text+'!',112));
   for(const packet of [112,512,4096]){
     const tiny=encode('я',packet);
     assert.equal(tiny.chunks.length,1);
@@ -69,7 +68,7 @@ test('receiver infers a new width, ignores bad starts and inconsistent payload l
   const text=sample.slice(0,1250);
   const {start,chunks,id}=encode(text,112);
   assert.ok(chunks.length>3);
-  const queue=['C512 S '+id+' 9999 1 '+digest('x'),'C512 S '+id+' 2 262145 '+digest('x'),start];
+  const queue=['C512 S '+id+' 9999 1 '+digest('x'),'C512 S '+id+' 2 '+(LIMIT+1)+' '+digest('x'),start];
   const ack=[];
   let ready=0;
   const receiver=createApp({backend:'memory',

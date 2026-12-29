@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {parseSource}=require('./c-outline.cjs');
+const {parseSource,identifierTokens}=require('./c-outline.cjs');
 
 const named=(index,name)=>index.symbols.find(s=>s.name===name);
 const lines=(...rows)=>rows.join('\n');
@@ -135,13 +135,22 @@ test('packed records expose pointer aliases and avoid duplicate records or const
   assert.ok(named(index,'pnor_flash').signature.includes('*pnor_flash'));
 });
 
-test('empty, damaged and pathological sources have bounded results',()=>{
+test('large C sources retain symbols and rename offsets beyond the former byte and token bounds',()=>{
+  const prefix='/*'+'а'.repeat(524289)+'*/\r\n';
+  const source=prefix+'int probe(void) {return 1;}';
+  assert.equal(named(parseSource(source),'probe').line,2);
+  assert.deepEqual(identifierTokens(source),[{value:'probe',line:2,position:prefix.length+4}]);
+  assert.ok(named(parseSource('a;'.repeat(130000)+'int tail(void) {}'),'tail'));
+});
+
+test('empty, damaged and pathological sources have bounded results',t=>{
   assert.deepEqual(parseSource(''),{symbols:[],includes:[],calls:[],references:[]});
   const params=Array.from({length:200},(_,i)=>'int a'+i);
   const index=parseSource('int probe('+params.join(', ')+') { return 1; } /* unfinished');
   assert.equal(named(index,'probe').signature.length,240);
-  assert.throws(()=>parseSource('а'.repeat(524289)),RangeError);
-  assert.throws(()=>parseSource('a;'.repeat(130000)),RangeError);
   assert.throws(()=>parseSource('struct a {'.repeat(70)+'};'.repeat(70)),RangeError);
   assert.throws(()=>parseSource({}),TypeError);
+  t.mock.method(process,'availableMemory',()=>1024);
+  assert.throws(()=>parseSource('int probe(void) {}'),RangeError);
+  assert.throws(()=>identifierTokens('int probe(void) {}'),RangeError);
 });

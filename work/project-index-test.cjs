@@ -56,13 +56,15 @@ test('progress counts only candidates and exposes the same phases while project_
     assert.equal(processed,1);
     assert.equal(indexStatus.phase,'indexing');
     assert.equal(indexStatus.processed,processed);
-    assert.equal(indexStatus.total,2);
+    // Candidates are counted from metadata. The large binary is rejected
+    // when it is actually read, just like a short binary.
+    assert.equal(indexStatus.total,3);
     assert.ok(indexStatus.rate>0&&Number.isInteger(indexStatus.eta)&&indexStatus.eta>0);
     assert.ok(Number.isInteger(indexStatus.elapsed)&&indexStatus.elapsed>=0);
     assert.equal(indexStatus.files,null);
   }finally{gate.resolve()}
   const summary=await index.query('project_summary');
-  assert.equal(finalizing.processed,2);
+  assert.equal(finalizing.processed,3);
   assert.equal(finalizing.files,null);
   assert.deepEqual(summary.indexStatus,index.status());
   assert.equal(summary.indexStatus.phase,'ready');
@@ -70,6 +72,43 @@ test('progress counts only candidates and exposes the same phases while project_
   assert.equal(summary.indexStatus.files,2);
   assert.equal(summary.indexStatus.skipped,3);
   assert.equal(summary.indexStatus.revision,summary.revision);
+});
+test('multi-megabyte C files support symbol lookup, bounded line pages and exact normalized hashes',async t=>{
+  const f=fixture(t),root=f.folder('large'),path='src/main.c';
+  const source=' '.repeat(2*1024*1024-1)+'\r\n'+body;
+  fs.writeFileSync(join(root,path),source);
+  const {query}=await f.open(root);
+  const summary=await query('project_summary');
+  assert.equal(summary.files,1);
+  assert.equal(summary.textOnly,0);
+  assert.equal(summary.skipped,0);
+  assert.equal(summary.bytes,Buffer.byteLength(source));
+  assert.equal((await query('get_function',{symbol})).start,4);
+  const info=await query('file_info',{path});
+  assert.equal(info.lines,7);
+  assert.equal(info.sha256,createHash('sha256').update(source.replaceAll('\r\n','\n')).digest('hex'));
+  assert.match((await query('read_source',{path})).error,/Строка длиннее/);
+  const range=await query('read_source',{path,start_line:2,end_line:3});
+  assert.equal(range.text,'#include "chip.h"\n#define FLASH 42');
+  assert.equal(range.nextLine,4);
+  assert.equal((await query('search_code',{query:'PRIVATE_BODY_ONLY'})).items[0].line,5);
+});
+test('sources exceeding parser depth remain searchable through cache refresh and recover their outline on edit',async t=>{
+  const f=fixture(t),root=f.folder('deep'),path='src/main.c';
+  fs.writeFileSync(join(root,path),'struct a {'.repeat(70)+'int deep_field;'+'};'.repeat(70));
+  const {query,invalidate}=await f.open(root);
+  const summary=await query('project_summary');
+  assert.equal(summary.files,1);
+  assert.equal(summary.skipped,0);
+  assert.equal(summary.textOnly,1);
+  assert.equal((await query('project_summary',{refresh:true})).textOnly,1);
+  assert.equal((await query('file_info',{path})).textOnly,true);
+  assert.equal((await query('search_code',{query:'deep_field'})).items[0].path,path);
+  assert.deepEqual((await query('file_outline',{path})).items,[]);
+  fs.writeFileSync(join(root,path),body);
+  invalidate([path]);
+  assert.equal((await query('project_summary')).textOnly,0);
+  assert.equal((await query('get_function',{symbol})).start,3);
 });
 test('cached, refreshed and partial passes report committed totals without duplicate symbols',async t=>{
   const f=fixture(t),root=f.folder('updates');
