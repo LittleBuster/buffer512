@@ -102,7 +102,7 @@ jobs:
           scripts/test-focal.sh
       - name: Test all three renderer roles with simulated IPC
         if: runner.os == 'Linux'
-        run: xvfb-run -a node_modules/.bin/electron work/ui-electron-smoke.cjs
+        run: xvfb-run -a node_modules/.bin/electron tests/renderer/ui-electron-smoke.cjs
       - name: Build macOS DMG
         if: runner.os == 'macOS'
         run: |
@@ -115,10 +115,12 @@ jobs:
           npm run dist:mac -- --${{ matrix.arch }}
       - name: Verify the DMG and installed Mac app
         if: runner.os == 'macOS'
-        run: node work/package-test.cjs
+        run: node tests/packaging/package-test.cjs
       - name: Windows protocol and storage tests
         if: runner.os == 'Windows'
-        run: node --test work/mcp-tools-test.cjs work/c-outline-test.cjs work/ui-log-test.cjs work/windows-services-test.cjs work/mcp-server-test.cjs work/mcp-session-test.cjs work/session-transfer-test.cjs work/updates-test.cjs work/release-version-test.cjs
+        run: |
+          npm run build
+          node --test tests/desktop/read-exchange-log-test.cjs tests/renderer/error-log-test.cjs tests/renderer/error-help-test.cjs tests/desktop/exchange-log-test.cjs tests/desktop/exchange-integration-test.cjs tests/desktop/ui-contract-test.cjs tests/mcp/mcp-tools-test.cjs tests/analysis/c-outline-test.cjs tests/renderer/ui-log-test.cjs tests/desktop/windows-services-test.cjs tests/mcp/mcp-server-test.cjs tests/mcp/mcp-session-test.cjs tests/mcp/session-transfer-test.cjs tests/desktop/updates-test.cjs tests/ci/release-version-test.cjs
       - name: Build Windows installer and verify the installed app
         if: runner.os == 'Windows'
         run: |

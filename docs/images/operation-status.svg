@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="270" viewBox="0 0 1040 270" role="img" aria-labelledby="title desc">
+  <title id="title">Как проверить команду и найти ошибку</title>
+  <desc id="desc">Передай operation_id из сообщения Codex в operation_status, чтобы узнать результат на Ubuntu. По ID операции из журнала ошибок ищи поле id в локальном файле JSONL.</desc>
+  <defs>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#263e53"/>
+    </pattern>
+    <linearGradient id="top" x2="1" y2="0">
+      <stop stop-color="#132f30"/><stop offset="1" stop-color="#10202b"/>
+    </linearGradient>
+    <linearGradient id="bottom" x2="1" y2="0">
+      <stop stop-color="#142d42"/><stop offset="1" stop-color="#101e2d"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="1038" height="268" rx="20" fill="#0b131e" stroke="#24394e" stroke-width="2"/>
+  <rect x="2" y="2" width="1036" height="266" rx="19" fill="url(#grid)"/>
+  <g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="20" y="20" width="1000" height="106" rx="15" fill="url(#top)" stroke="#295650"/>
+    <rect x="20" y="144" width="1000" height="106" rx="15" fill="url(#bottom)" stroke="#2e506c"/>
+    <g fill="none" stroke="#83e5c1" stroke-width="2.7">
+      <rect x="47" y="54" width="43" height="38" rx="7"/>
+      <path d="m57 65 8 8-8 8m13 0h9"/>
+    </g>
+    <g fill="none" stroke="#70c4fa" stroke-width="2.7">
+      <path d="M56 176h17l12 12v26q0 5-5 5H56q-5 0-5-5v-33q0-5 5-5zM73 176v12h12m-17 5v9"/>
+      <circle cx="68" cy="209" r="1.8" fill="#70c4fa" stroke="none"/>
+    </g>
+    <g fill="#eff7ff" font-weight="700" font-size="24">
+      <text x="114" y="66">Сообщение Codex</text>
+      <text x="114" y="190">Журнал ошибок</text>
+    </g>
+    <g fill="#b7c9d8" font-size="20">
+      <text x="114" y="98">«Итог неизвестен»</text>
+      <text x="114" y="222">Карточка события</text>
+      <text x="662" y="98">Статус команды на Ubuntu</text>
+      <text x="662" y="222">Событие на этом компьютере</text>
+    </g>
+    <g text-anchor="middle" font-size="22" font-weight="600">
+      <rect x="382" y="47" width="212" height="52" rx="10" fill="#0b1c22" stroke="#387a6c"/>
+      <text x="488" y="80" font-family="Menlo, Consolas, monospace" fill="#83e5c1">operation_id</text>
+      <rect x="382" y="171" width="212" height="52" rx="10" fill="#0c1a29" stroke="#345f83"/>
+      <text x="488" y="205" fill="#70c4fa">ID операции</text>
+    </g>
+    <g fill="none" stroke-width="2.8">
+      <path d="M609 73h34m-9-9 9 9-9 9" stroke="#83e5c1"/>
+      <path d="M609 197h34m-9-9 9 9-9 9" stroke="#70c4fa"/>
+    </g>
+    <text x="662" y="65" font-family="Menlo, Consolas, monospace" font-size="22" font-weight="700" fill="#83e5c1">operation_status</text>
+    <text x="662" y="190" font-size="23" font-weight="700" fill="#70c4fa">Поле id в файле JSONL</text>
+  </g>
+</svg>

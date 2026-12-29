@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buffer512</title>
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="error-log.css">
+<main>
+<header>
+<h1 class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 10h22l-5-5m5 17H5l5 5M5 15v2m22-2v2" stroke-width="2.6"/></svg><span>Buffer<b>512</b></span></h1>
+<nav aria-label="Режим работы">
+<button id="mcpTab" aria-pressed="true" aria-controls="mcpPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>MCP</button>
+<button id="editorTab" aria-pressed="false" aria-controls="editorPanel"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Код</button>
+<button id="testTab" aria-pressed="false" aria-controls="testPanel"><svg viewBox="0 0 24 24"><path d="M4 19a10 10 0 1 1 16 0M12 14l5-6M5 14h1m12 0h1M7 8l1 1m4-4v1"/><circle cx="12" cy="14" r="1.5"/></svg>Тест буфера</button>
+</nav>
+<div class="spacer"></div><span id="host"></span>
+<button id="updates" class="slim" hidden title="Обновления" aria-label="Обновления" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 0 1 14-4l2 3M20 3v6h-6M20 14a8 8 0 0 1-14 4l-2-3M4 21v-6h6"/></svg><span id="buildVersion">Версия</span></button>
+<button id="help" class="slim" aria-label="Как передать" title="Как передать" aria-controls="guide" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3l-1 1v1m0 3h.01"/></svg>Как передать</button>
+</header>
+<div id="guide" hidden>
+<ol><li>Вставь код в поле на компьютере, с которого отправляешь.</li>
+<li>На втором компьютере нажми «Принимать». На первом нажми «Передать».</li>
+<li>Дождись завершения на обоих компьютерах. На втором нажми «Копировать» и вставь код в редактор или чат.</li></ol>
+<p>Во время передачи приложение заменяет содержимое буфера обмена на обоих компьютерах. Для подтверждения пакетов копирование должно работать в обе стороны. Передавай только разрешённый код без паролей и ключей. Большие тексты передаются частями. При медленном соединении удобнее передавать только изменения.</p>
+</div>
+<section id="exchange" hidden>
+<div id="editorPanel">
+<div class="bar">
+<strong>Код</strong><span id="meta"></span><div class="spacer"></div>
+<button class="slim" id="clear" disabled><svg viewBox="0 0 24 24"><path d="M3 6h18m-12 0V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7"/></svg>Очистить</button>
+<button class="slim" id="copy" disabled><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg><span id="copyLabel">Копировать</span></button>
+</div>
+<textarea id="code" aria-label="Код для обмена" placeholder="Вставь код для отправки или нажми «Принимать»" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" wrap="off"></textarea>
+</div>
+<div id="testPanel" hidden>
+<div class="row"><h2>Проверка синхронизации</h2><small id="date"></small></div>
+<p id="testInstructions">Открой «Тест буфера» на обоих компьютерах. Здесь нажми «Ждать тест», затем на Ubuntu — «Начать тест».</p>
+<p class="note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg>Тест заменит содержимое обоих буферов пробным текстом. Код из редактора останется на месте.</p>
+<table aria-label="Размер текста и пакетов">
+<thead><tr><th scope="col">Направление</th><th scope="col">Максимум за тест</th><th scope="col" title="Включая заголовок и проверочную сумму">Лимит пакета</th></tr></thead>
+<tbody>
+<tr><th scope="row">Ubuntu → <span class="peer">Mac</span></th><td id="upBytes">—</td><td id="upPacket">—</td></tr>
+<tr><th scope="row"><span class="peer">Mac</span> → Ubuntu</th><td id="downBytes">—</td><td id="downPacket">—</td></tr>
+</tbody>
+</table>
+<div class="footnote" id="bounds">Проверим, сколько байтов доходит целиком за одно копирование, вплоть до 65 536 Б.</div>
+<dl id="metrics">
+<div><dt id="rateTitle">Скорость приёма</dt><dd id="rate">—</dd></div>
+<div><dt title="В 95% замеров ответ пришёл за указанное время или быстрее">RTT · медиана / p95</dt><dd id="rtt">—</dd></div>
+<div><dt>Мин. интервал</dt><dd id="interval">—</dd></div>
+<div><dt>Повтор без ответа</dt><dd id="retry">—</dd></div>
+</dl>
+<p class="footnote" id="samples"></p>
+<div class="row"><small id="saved">После теста приложение автоматически сохранит и применит настройки.</small>
+<button id="reset" class="slim" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>Сбросить настройки</button></div>
+</div>
+<progress hidden aria-label="Ход операции"></progress>
+<div class="status" role="status"><i class="dot"></i><span class="msg">Подключение…</span><div class="spacer"></div><span class="count"></span>
+<button id="exchangeLog" class="slim" aria-haspopup="dialog" aria-controls="errorDialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4a2 2 0 0 1 2-2h8l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM12.5 9v5m0 3h.01"/></svg>Журнал ошибок</button></div>
+</section>
+<section id="mcpPanel" aria-labelledby="mcpTab">
+<div class="bar">
+<div><h2 id="mcpHeading">Журнал MCP</h2><p>Последние 100 действий Codex · местное время · новые сверху</p></div>
+<div class="row">
+<button id="mcpProbe" hidden>Проверить связь</button>
+<button id="indexButton" aria-haspopup="dialog" aria-controls="indexDialog" title="Следить за индексацией через общий буфер обмена"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg><span id="indexLabel">Индексация</span></button>
+<button id="mcpButton" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m5 0h8M4 17h8m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Настройки и связь</button>
+</div>
+</div>
+<div id="guestPanel" hidden>
+<p id="guestNotice"></p>
+<div class="row" id="guestFolderRow">
+<div id="guestPath"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg><span id="guestFolder" dir="ltr"></span></div>
+<button id="studioButton" aria-haspopup="dialog" aria-controls="studioDialog" hidden>Папки Studio <span id="studioCount"></span></button>
+<button id="mcpChooseFolder" disabled>Выбрать папку</button>
+<button id="mcpStartEdits" disabled>Сессия MCP</button>
+<button id="mcpFullAccess" class="primary" aria-describedby="guestNotice" title="Запомнить эту папку и включить автоматический доступ к индексу, правкам и Git, включая push и удаление веток" hidden>Полный доступ + Git</button>
+</div>
+<div class="row" id="guestRememberRow">
+<label id="guestRememberLabel" title="Запомнить путь для ручной сессии. Если поделиться снимком, он сохранится на втором компьютере в зашифрованном виде."><input id="guestRemember" type="checkbox" disabled>Запомнить проект</label>
+<label id="guestAutoLabel" title="Сохранить папку, искать подключение при запуске и после обрыва. Сними отметку, чтобы отключить автоприём."><input id="guestAuto" type="checkbox" aria-describedby="guestNotice" disabled>Автоприём MCP</label>
+<label id="guestAutoGitLabel" title="Выбери до включения автоприёма. Разрешает push и удаление веток, включая origin."><input id="guestAutoGit" type="checkbox" aria-label="Разрешить Git при автоприёме MCP" aria-describedby="guestNotice" disabled>+ Git</label>
+<button id="mcpAutoOn" class="slim" hidden>Возобновить поиск</button>
+<div class="spacer"></div><button id="mcpForgetFolder" class="slim" hidden>Забыть папку</button>
+</div>
+<div id="guestSummary" hidden></div>
+<pre id="guestRequest" aria-label="Запрос Codex" tabindex="0" hidden></pre>
+<pre id="guestPreview" aria-label="Предпросмотр" tabindex="0" hidden></pre>
+<progress id="guestProgress" aria-label="Ход операции MCP" hidden></progress>
+<p id="guestStatus" role="status">Открываю проект…</p>
+<div class="row" id="guestActions">
+<button id="mcpCancel" hidden>Отменить</button>
+<div class="spacer"></div>
+<select id="guestMode" aria-label="Права доступа к папке" aria-describedby="guestNotice" hidden>
+<option value="index">Только индекс</option>
+<option value="edits">Только правки</option>
+<option value="both" selected>Индекс и правки</option>
+</select>
+<label id="guestGitLabel" hidden><input id="guestGit" type="checkbox" aria-describedby="guestNotice" checked>Git</label>
+<button id="guestAllow" class="primary" hidden>Разрешить</button>
+<button id="mcpListen" hidden>Принять запрос</button>
+<button id="mcpListenChange" hidden>Принять правку</button>
+<button id="mcpPrepare" hidden>Сессия проекта</button>
+<button id="mcpDecline" hidden>Отклонить</button>
+<button id="mcpPreview" class="primary" hidden>Показать результат</button>
+<button id="mcpApprove" class="primary" hidden>Отправить ответ</button>
+<button id="mcpApplyChange" class="primary" hidden>Применить</button>
+<button id="mcpShare" class="primary" hidden>Поделиться снимком</button>
+</div>
+</div>
+<div id="guestLogTitle" hidden>Журнал MCP</div>
+<div id="mcpList">
+<table id="mcpTable" aria-label="Последние действия Codex" hidden>
+<thead><tr><th scope="col">Начало</th><th scope="col">Действие</th><th scope="col">Статус</th><th scope="col">Длительность</th></tr></thead>
+<tbody id="mcpRows"></tbody>
+</table>
+<div id="mcpEmpty">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6M12 7v5l3 2"/></svg>
+<strong id="mcpEmptyTitle">Открываем журнал…</strong>
+<p id="mcpEmptyMessage"></p>
+</div>
+</div>
+<div class="row logFoot" id="mcpLogFoot">
+<span id="mcpLogInfo" role="status"></span>
+<button id="openErrorLog" class="slim" aria-haspopup="dialog" aria-controls="errorDialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4a2 2 0 0 1 2-2h8l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM12.5 9v5m0 3h.01"/></svg>Журнал ошибок</button>
+<button id="clearMcpLog" class="slim" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18m-12 0V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7"/></svg>Очистить журнал</button>
+</div>
+</section>
+<footer id="exchangeActions" hidden>
+<div class="hint" id="hint">Вставь код сюда и нажми «Принимать» на другом компьютере.</div>
+<button id="cancel" hidden>Остановить</button>
+<button id="test" class="primary" hidden disabled>Начать тест</button>
+<button id="receive" disabled><svg viewBox="0 0 24 24"><path d="M18 6 6 18m0-10v10h10"/></svg>Принимать</button>
+<button id="send" class="primary" disabled><svg viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></svg>Передать</button>
+</footer>
+<div role="alert" id="notice"></div>
+</main>
+<dialog id="errorDialog" aria-labelledby="errorTitle">
+<div class="row errorHeading">
+<h2 id="errorTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4a2 2 0 0 1 2-2h8l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM12.5 9v5m0 3h.01"/></svg>Журнал ошибок</h2>
+<div class="spacer"></div>
+<button id="errorRefresh" class="slim" title="Обновить журнал" aria-label="Обновить журнал">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-6l3 3m0-6v6h-6m6 5a9 9 0 0 1-15 6l-3-3m0 6v-6h6"/></svg>
+</button>
+<button id="errorClose" class="slim" title="Закрыть" aria-label="Закрыть журнал">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+</button>
+</div>
+<div class="row errorFilters">
+<label class="errorSearchBox">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+<input type="search" id="errorSearch" placeholder="Поиск по операции или причине" aria-label="Поиск по операции или причине" autocomplete="off" spellcheck="false" autofocus>
+</label>
+<label class="errorSourceBox">
+<select id="errorSource" aria-label="Источник ошибки">
+<option value="">Все источники</option>
+<option value="mcp">MCP</option>
+<option value="transfer">Буфер обмена</option>
+<option value="ui">Приложение</option>
+</select>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+</label>
+</div>
+<div class="row errorInfo">
+<span id="errorCount" role="status"></span>
+<span id="errorLimits"></span>
+</div>
+<div id="errorWarning" role="alert"></div>
+<div id="errorViewport">
+<div id="errorRows" role="list" aria-label="Ошибки обмена"></div>
+<div id="errorEmpty" hidden>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4a2 2 0 0 1 2-2h8l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM12.5 9v5m0 3h.01"/></svg>
+<strong id="errorEmptyTitle"></strong>
+<p id="errorEmptyMessage"></p>
+<button id="errorReset" hidden>Сбросить фильтры</button>
+</div>
+</div>
+<div class="row errorFooter">
+<span id="errorPath" dir="auto"></span>
+<button id="errorFolder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 19l3-9h16l-3 10H4a1 1 0 0 1-1-1Z"/></svg>Открыть папку</button>
+</div>
+</dialog>
+<dialog id="studioDialog" aria-labelledby="studioTitle" aria-describedby="studioHint">
+<div class="row"><h2 id="studioTitle">Папки Studio</h2><button id="studioClose" class="slim" autofocus>Закрыть</button></div>
+<p id="studioHint">Разреши доступ только к папкам, которые хочешь привязать к проектам Codex. При автоприёме клиент с доступом к буферу сможет переключаться между ними, читать, менять и удалять файлы без сверки кода.</p>
+<ul id="studioList" aria-label="Разрешённые папки"></ul>
+<div class="row">
+<label><input id="studioGit" type="checkbox">+ Git для новой папки</label>
+<button class="primary" id="mcpAddFolder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Добавить папку</button>
+</div>
+<p>Git разрешает push и удаление веток, включая origin. Чтобы убрать текущую папку, сначала переключись на другой проект в Studio. Отключение автоприёма очистит список. Файлы останутся на месте.</p>
+<p id="studioNotice" role="alert"></p>
+</dialog>
+<dialog id="releaseDialog" aria-labelledby="releaseTitle">
+<div class="row"><h2 id="releaseTitle">Обновления</h2><div class="spacer"></div><button id="releaseClose" class="slim" aria-label="Закрыть" autofocus>Закрыть</button></div>
+<div class="releaseInfo">
+<p id="releaseVersions"></p>
+<div role="status" id="releaseStatus">Получаю информацию…</div>
+</div>
+<p id="releaseInstructions">Для проверки обновлений в приложении нужен fine-grained token GitHub только для <code>LittleBuster/buffer512</code> с правом <code>Contents — Read-only</code>.</p>
+<p>Если запомнить токен, приложение проверит обновления при запуске. Для передачи кода вход в GitHub не нужен.</p>
+<small id="releaseNotice" role="alert"></small>
+<div class="row actions">
+<button id="releaseLogout" class="slim" hidden>Выйти</button>
+<div class="spacer"></div>
+<button id="releaseCheck" hidden>Проверить</button>
+<button id="releaseOpen" class="primary" hidden>Открыть релиз</button>
+<button id="releaseAuth" class="primary" hidden>Войти в GitHub</button>
+</div>
+</dialog>
+<dialog id="indexDialog" aria-labelledby="indexTitle" aria-describedby="indexNote">
+<div class="row"><h2 id="indexTitle">Индексация проекта на Ubuntu</h2><button id="indexClose" class="slim" autofocus>Закрыть</button></div>
+<div id="indexPanel">
+<div class="row" id="indexHeading"><i class="dot"></i><span id="indexPhase" role="status"></span><span id="indexPercent"></span></div>
+<p id="indexMessage" hidden></p>
+<div id="indexDetails" hidden>
+<progress id="indexProgress" aria-label="Ход индексации"></progress>
+<div class="row"><span id="indexCount"></span><span id="indexSkipped"></span></div>
+<dl>
+<div><dt>Осталось ≈</dt><dd id="indexEta">—</dd></div>
+<div><dt>Прошло</dt><dd id="indexElapsed">—</dd></div>
+<div><dt>Скорость</dt><dd id="indexRate">—</dd></div>
+</dl>
+<dl id="indexTotals">
+<div><dt>Файлы</dt><dd id="indexFiles">—</dd></div>
+<div><dt>Функции</dt><dd id="indexFunctions">—</dd></div>
+<div><dt>Структуры</dt><dd id="indexStructs">—</dd></div>
+<div><dt>Макросы</dt><dd id="indexMacros">—</dd></div>
+</dl>
+<div id="indexPrior" hidden>Счётчики относятся к предыдущей версии индекса.</div>
+</div>
+</div>
+<div id="indexUpdated"></div>
+<p id="indexNote">Пока идут обновления, ничего не копируй в общий буфер обмена. Окно можно закрыть, индексация на Ubuntu продолжится.</p>
+</dialog>
+<dialog id="mcpHelp" aria-labelledby="mcpTitle">
+<div class="row"><h2 id="mcpTitle">Исходники Ubuntu в Codex</h2><button id="mcpDone" class="slim" autofocus>Закрыть</button></div>
+<div class="row"><b id="mcpViewer" role="status"></b><button id="mcpRefresh" class="slim">Обновить статус</button></div>
+<p class="footnote">Статус клиента сам по себе не подтверждает связь. Чтобы проверить связь с «Буфером 512», нажми «Проверить связь» на Ubuntu и вызови <code>check_connection</code> в Codex. Успешная передача тоже подтверждает связь.</p>
+<details open>
+<summary>Сессия проекта</summary>
+<ol>
+<li>На Ubuntu открой <b>MCP → Выбрать папку</b>. Если нужен временный снимок, сними отметку <b>«Запомнить проект»</b>.</li>
+<li>Нажми <b>«Сессия проекта»</b> и проверь снимок.</li>
+<li>Нажми <b>«Поделиться снимком»</b> и вызови <code>open_project</code> в Codex.</li>
+</ol>
+<p>Codex читает и ищет в этой копии без новых подтверждений на Ubuntu. Чтобы увидеть изменения, передай новый снимок.</p>
+<p>Снимок хранится до закрытия проекта или процесса MCP. С опцией «Запомнить проект» он хранится на этом компьютере в зашифрованном виде до удаления.</p>
+<p class="footnote"><code>project_status</code> покажет состояние сессии. <code>close_project</code> закроет её и удалит снимок.</p>
+</details>
+<details>
+<summary>Индекс, правки и Git</summary>
+<p>На Ubuntu выбери папку. Для подключения без сверки включи <b>«Автоприём MCP»</b> и вызови <code>start_edit_session</code> в Codex. Ubuntu запомнит папку и будет искать подключение при запуске и после обрыва.</p>
+<p>На доверенной ВМ кнопка <b>«Полный доступ + Git»</b> включает автоприём, индекс, правки и Git для текущей папки. Любой клиент с доступом к общему буферу сможет работать с индексом, читать, изменять и удалять файлы без подтверждения. Полный доступ разрешает push и удаление веток на origin. Чтобы работать без Git, включи только <b>«Автоприём MCP»</b>.</p>
+<p>При автоприёме команда <code>end_edit_session</code> закрывает текущую сессию и снова запускает поиск. Кнопка <b>«Завершить сессию»</b> или смена вкладки приостановит поиск до следующего запуска. Чтобы начать раньше, нажми <b>«Возобновить поиск»</b>. Чтобы отключить автоприём, сними отметку.</p>
+<p>Для ручного подключения нажми <b>«Сессия MCP»</b>. Вызови <code>start_edit_session</code> в Codex, сравни код на обеих сторонах и выбери режим.</p>
+<p><b>Только индекс</b> позволяет искать символы и читать фрагменты актуального кода. У каждого проекта своя база SQLite на Ubuntu. Для обзора вызови <code>project_summary</code>.</p>
+<p><b>Только правки</b> позволяет менять и удалять файлы без отдельных подтверждений. Прежние версии попадают в <code>.buffer512-trash</code>. Для обоих действий выбери <b>«Индекс и правки»</b>.</p>
+<p>В ручном режиме по умолчанию выбраны <b>«Индекс и правки»</b> и <b>Git</b>. После сверки кода нажми <b>«Разрешить»</b>. Для просмотра без записи выбери <b>«Только индекс»</b>. Сними отметку Git, чтобы закрыть доступ к репозиторию.</p>
+<p>Ручная сессия действует без ограничения времени, пока на Ubuntu открыта вкладка MCP. Остановить доступ можно кнопкой <b>«Завершить сессию»</b> или командой <code>end_edit_session</code>.</p>
+<p>Для одной операции с просмотром используй <b>«Принять правку»</b> вместо сессии, если отключён режим автоматических правок в настройках Codex.</p>
+</details>
+<details>
+<summary>Память проекта и работа с кодом</summary>
+<p>В новом чате попроси Codex вызвать <code>project_context</code>. Для каждого проекта Ubuntu хранит свои заметки в SQLite. Сохранить решение можно через <code>memory_save</code>, найти через <code>memory_search</code>. Заметки хранятся открытым текстом. Не добавляй в них ключи и пароли.</p>
+<p>Перед правкой нескольких файлов создай <code>checkpoint</code> с нужными путями. Для изменений доступны <code>multi_edit</code> и <code>apply_patch</code>. Сначала просмотри план переименования или отката. Для восстановления одного файла используй <code>restore_file</code>.</p>
+<p>В сборку для Ubuntu уже входят <code>clangd</code> для определения типов и диагностики, а также <code>clang-format</code> для форматирования кода. Устанавливать их отдельно не нужно.</p>
+<p><code>batch_query</code> объединяет до восьми чтений. При повторном запросе кода Ubuntu проверяет его версию. Статистику сессии и экономию трафика покажет <code>transfer_stats</code>.</p>
+</details>
+<details>
+<summary>Разовый запрос</summary>
+<p>На Ubuntu открой <b>MCP → Выбрать папку → Принять запрос</b>. В Codex попроси найти символ, показать список файлов или прочитать строки. На Ubuntu проверь результат и подтверди передачу.</p>
+</details>
+<details>
+<summary>Настройка MCP в Codex</summary>
+<p>Добавь этот блок в <code>~/.codex/config.toml</code> и перезапусти Codex. Если раздел buffer512 уже есть, замени его вместе с подразделами.</p>
+<p><b>Без подтверждений в Codex</b></p>
+<label><input id="mcpAutoSession" type="checkbox" checked aria-describedby="mcpModeInfo">Связь, сессия, снимок и статистика передачи</label>
+<label><input id="mcpSnapshotOnly" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение и поиск только в снимке</label>
+<label><input id="mcpAutoIndex" type="checkbox" checked aria-describedby="mcpModeInfo">Чтение кода, анализ C/C++ и память проекта</label>
+<label><input id="mcpAutoEdit" type="checkbox" checked aria-describedby="mcpModeInfo">Правки, удаление, откат файлов и запись заметок</label>
+<label><input id="mcpAutoGit" type="checkbox" checked aria-describedby="mcpModeInfo">Просмотр статуса, истории и различий Git</label>
+<label><input id="mcpAutoGitWrite" type="checkbox" checked aria-describedby="mcpModeInfo">Изменения в Git, включая слияние, push и удаление веток</label>
+<p id="mcpModeInfo" class="footnote">Все отметки разрешают любые команды Buffer512 без запросов Codex. Для пакетных запросов нужны обе отметки чтения кода и просмотра Git. Права на Ubuntu зависят от настроек автоприёма или ручной сессии.</p>
+<pre id="mcpConfig"></pre>
+<button id="mcpCopy" class="primary">Копировать настройки</button>
+</details>
+<div class="row" id="mcpStorage">
+<span id="mcpSaved" role="status"></span>
+<button class="slim" id="mcpForget" hidden>Удалить снимок</button>
+</div>
+<small>Передача через SPICE заменяет содержимое буфера. Это окно можно закрыть.</small>
+</dialog>
+<dialog id="winLogin" aria-labelledby="tokenHeading">
+<h2 id="tokenHeading">Вход в GitHub</h2>
+<p>Для проверки обновлений нужен fine-grained token с доступом на чтение к LittleBuster/buffer512.</p>
+<input id="winToken" type="password" maxlength="255" autocomplete="off" placeholder="github_pat_…">
+<label><input id="winRemember" type="checkbox">Запомнить на этом компьютере</label>
+<div class="row actions"><div class="spacer"></div><button id="winCancel">Отмена</button><button id="winSubmit" class="primary">Войти</button></div>
+</dialog>
+<dialog id="guard" aria-labelledby="question">
+<h2 id="question"></h2>
+<div class="row dialogButtons"><div class="spacer"></div><button id="no">Отмена</button><button id="yes" class="primary"></button></div>
+</dialog>
+<script src="error-help.js"></script>
+<script src="error-log.js"></script>
+<script src="ui.js"></script>
+</html>

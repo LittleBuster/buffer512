@@ -37,7 +37,7 @@ if [[ ${1:-} == --runtime-only ]]; then
     timeout 90s env -i HOME="$HOME" LANG=C.UTF-8 PATH=/nonexistent ELECTRON_RUN_AS_NODE=1 \
         "$app/buffer512" -e '
             const path = require("node:path");
-            const smoke = path.join(process.resourcesPath, "app.asar/work/llvm-smoke.cjs");
+            const smoke = path.join(process.resourcesPath, "app.asar/dist/analysis/llvm-smoke.cjs");
             require(smoke).verify().catch(e => { console.error(e); process.exitCode = 1; });
         ' | tee "$scratch/results"
 else

@@ -1,0 +1,110 @@
+/* A single journal overlays any tab without pausing its exchange. */
+#errorDialog{
+ width:min(790px,calc(100vw - 40px));height:min(660px,calc(100vh - 40px));
+ max-width:96vw;max-height:96vh;overflow:hidden;padding:20px 22px 22px;
+ background:#161a20;border-color:#40474e;border-radius:17px;
+ box-shadow:0 24px 80px #0008;font-size:14px
+}
+#errorDialog[open]{display:flex;flex-direction:column}
+#errorDialog .row{flex:none}
+.errorHeading{gap:6px;margin:-3px -6px 15px 0}
+#errorTitle{gap:11px;letter-spacing:-.4px;font-size:20px}
+#errorTitle svg{width:21px;height:21px;color:var(--mint);stroke-width:1.9}
+.errorHeading .slim{padding:7px;color:inherit;border-radius:8px}
+.errorHeading .slim svg{width:18px;height:18px}
+.errorFilters{gap:8px}
+.errorFilters label{position:relative;display:flex;align-items:center}
+.errorFilters svg{position:absolute;pointer-events:none}
+.errorFilters input,.errorFilters select{
+ width:100%;height:38px;font:inherit;color:inherit;border-radius:8px;outline:none;
+ border:1px solid #343d46;background:#0f1319
+}
+.errorFilters :is(input,select):focus{border-color:var(--mint);box-shadow:0 0 0 2px #83e5c114}
+.errorSearchBox{flex:1;min-width:0}
+.errorSearchBox input{padding:0 12px 0 36px}
+.errorSearchBox input::placeholder{color:#8e99a5}
+.errorSearchBox input::-webkit-search-cancel-button{cursor:pointer}
+.errorSearchBox svg{left:12px;color:#a6b0bd;width:16px;height:16px}
+.errorSourceBox select{appearance:none;cursor:pointer;background:#1c242c;padding:0 29px 0 13px}
+.errorSourceBox svg{right:9px;width:15px;height:15px}
+.errorInfo{margin:11px 0 9px;min-height:18px;justify-content:space-between;font-size:13px;color:var(--muted)}
+#errorLimits{text-align:right;font-size:12px;color:#d4be92}
+#errorWarning{margin-bottom:10px;font-size:13px;color:#ffb1ab;overflow-wrap:anywhere}
+#errorWarning:empty{display:none}
+#errorViewport{
+ flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+ background:#11151b;border:1px solid #30363c;border-radius:11px;
+ scrollbar-color:#454d57 transparent;scrollbar-width:thin
+}
+#errorRows:empty{display:none}
+.errorItem{position:relative}
+.errorItem:not([hidden])~.errorItem{border-top:1px solid #2a3036}
+button.errorSummary{
+ width:100%;display:block;padding:13px 35px 13px 16px;text-align:left;color:inherit;
+ background:none;border:0;border-radius:0;font:inherit;position:relative
+}
+button.errorSummary:hover:enabled{background:#1b222a}
+button.errorSummary:focus-visible{outline-offset:-3px}
+button.errorSummary[aria-expanded=true],button.errorSummary[aria-expanded=true]:hover{background:#1b2929}
+button.errorSummary[aria-expanded=true]{box-shadow:inset 3px 0 var(--mint)}
+.errorSummary::after{
+ position:absolute;content:"";right:16px;top:calc(50% - 6px);
+ width:6px;height:6px;border:solid #95a3b2;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)
+}
+.errorSummary[aria-expanded=true]::after{border-color:var(--mint);transform:translateY(4px) rotate(225deg)}
+.errorLine{display:flex;align-items:baseline;gap:10px}
+.errorOrigin{font-weight:600;color:#c0a5fa;font-size:13px;flex:none}
+.errorOrigin[data-source=mcp]{color:#8dd3f2}
+.errorOrigin[data-source=transfer]{color:var(--mint)}
+.errorAction{font-weight:550;overflow-wrap:anywhere}
+.errorTime{font-size:13px;white-space:nowrap;margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.errorReason{display:block;position:relative;margin-top:5px;padding-left:14px;overflow-wrap:anywhere;color:#c1cad5}
+.errorReason::before{content:"";position:absolute;top:.55em;left:0;width:6px;height:6px;border-radius:50%;background:#e28b7e}
+.errorDetails{
+ padding:14px 18px 16px 30px;background:#151e22;box-shadow:inset 3px 0 var(--mint);
+ border-top:1px solid #283939;font-size:13px;color:#c6d1de;overflow-wrap:anywhere;user-select:text
+}
+.errorCaption{display:block;font-weight:600;color:#f1f5f8;margin-bottom:3px}
+.errorDetails p{margin:0 0 10px;line-height:1.55}
+.errorDetails .errorUnderlying{color:#ffd2bd}
+.errorFacts{display:flex;flex-wrap:wrap;gap:6px 20px;margin:12px 0 0;padding-top:10px;border-top:1px solid #2a373a;font-size:12px}
+.errorFacts div{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px}
+.errorFacts dt{color:var(--muted)}
+.errorFacts dd{margin:0;color:#d7e5ef;font:12px/1.5 var(--mono)}
+#errorEmpty{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px}
+#errorEmpty svg{height:30px;width:30px;color:var(--mint);margin-bottom:12px;stroke-width:1.5}
+#errorEmpty strong{font-size:16px;font-weight:550}
+#errorEmpty p{margin:5px 0 0;max-width:380px;color:var(--muted)}
+#errorReset{margin-top:14px;padding:7px 12px;font-size:13px}
+.errorFooter{margin-top:18px;padding-top:16px;border-top:1px solid var(--line);gap:14px}
+#errorPath{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:text;flex:1}
+#errorFolder{flex:none;font-size:13px;background:#1a2027;border-color:#414953;gap:8px;padding:8px 13px}
+#errorFolder:hover:enabled{background:#29323c}
+#errorFolder svg{width:16px;height:16px}
+#mcpList button.errorLink{
+ display:inline;padding:0;border:0;border-radius:3px;background:none;color:inherit;
+ font:inherit;text-decoration:underline dotted #ffb1ab88;text-underline-offset:3px
+}
+#mcpList button.errorLink:hover{color:#ffd5cd;text-decoration:underline}
+#exchangeLog{flex:none;padding:4px 7px}
+#exchangeLog svg,#openErrorLog svg{height:16px;width:16px}
+@media(max-height:600px){
+ #errorDialog{padding:14px 18px 15px;height:calc(100vh - 24px)}
+ .errorHeading{margin-bottom:9px}
+ .errorInfo{margin:7px 0}
+ .errorFooter{padding-top:12px;margin-top:12px}
+}
+@media(max-width:670px){
+ #errorDialog{width:96vw;padding-inline:14px}
+ .errorLine{flex-wrap:wrap;gap:3px 9px}
+ .errorTime{width:100%;font-size:12px}
+ .errorDetails{padding-left:16px}
+ .errorInfo{gap:4px;flex-wrap:wrap}
+ #errorLimits{text-align:left}
+ #exchangeLog{font-size:0;gap:0}
+}
+@media(max-width:450px){
+ .errorFilters{flex-direction:column;align-items:stretch}
+ .errorSearchBox{flex:auto}
+ #errorTitle{font-size:17px}
+}

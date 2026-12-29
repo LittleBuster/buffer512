@@ -4,7 +4,7 @@
 
 ## Запуск
 
-Открой [Releases](https://github.com/LittleBuster/buffer512/releases/latest). Скачай файлы одной версии для Ubuntu и своего компьютера. В таблице приведены имена дистрибутивов из ветки `develop`.
+Открой [Releases](https://github.com/LittleBuster/buffer512/releases/latest). Скачай файлы одной версии для Ubuntu и своего компьютера. Имена в таблице соответствуют [настройкам сборки](../.github/workflows/build.yml) в этой ветке.
 
 | Платформа | Файл | Как запустить |
 |---|---|---|
@@ -66,13 +66,33 @@ chmod +x Buffer512-linux-x86_64.AppImage
 
 ## Сборка и выпуск
 
+### Структура проекта
+
+Код приложения находится в [`src/`](../src). Компилятор TypeScript в строгом режиме проверяет код Node.js по [`tsconfig.json`](../tsconfig.json), а интерфейс — по [`src/renderer/tsconfig.json`](../src/renderer/tsconfig.json). Модули `.cts` компилируются в CommonJS-файлы `.cjs` для встроенного Node.js. В окне Chromium работают `ui.js`, `error-help.js` и `error-log.js`, собранные из TypeScript в `src/renderer/`. Интерфейс обращается к приложению через [`preload.cts`](../src/desktop/preload.cts).
+
+| Каталог | Что в нём искать |
+|---|---|
+| [`src/desktop/`](../src/desktop) | Точка входа [`main.cts`](../src/desktop/main.cts), окна Electron, системный буфер обмена, фоновые задачи и обновления. |
+| [`src/renderer/`](../src/renderer) | Разметка `ui.html`, стили `ui.css` и поведение интерфейса `ui.ts`. |
+| [`src/transport/`](../src/transport) | Передача пакетов, калибровка и тест скорости. |
+| [`src/mcp/`](../src/mcp) | Сервер MCP, сессии, запросы, журнал и отслеживание индексации. |
+| [`src/project/`](../src/project) | Чтение исходников, снимки, индекс SQLite и память проекта. |
+| [`src/analysis/`](../src/analysis) | Разбор C/C++, препроцессор, диагностика и инструменты LLVM. |
+| [`src/edits/`](../src/edits) и [`src/git/`](../src/git) | Правки файлов, откат и операции с Git. |
+| [`src/shared/`](../src/shared) | Общие типы интерфейса и схемы параметров инструментов. |
+| [`tests/`](../tests) и [`scripts/`](../scripts) | Тесты на JavaScript и скрипты сборки, проверок и выпуска. |
+
 ### Локальная сборка
 
-В корне репозитория установи зависимости командой `npm ci --ignore-scripts`. Для разработки нужны Node.js 24 и npm. Версии Electron 45.8.2 и `electron-builder` 26.18.0 зафиксированы в `package.json` и `package-lock.json`. Для первой загрузки инструментов сборки нужен доступ в интернет.
+Для разработки нужны Node.js 24 и npm. В корне репозитория установи зависимости командой `npm ci --ignore-scripts`. Версии TypeScript 5.9.3, Electron 45.8.2 и `electron-builder` 26.18.0 зафиксированы в [`package.json`](../package.json) и [`package-lock.json`](../package-lock.json). Для первой загрузки инструментов сборки нужен доступ в интернет.
+
+Редактируй файлы в `src/`. Содержимое `dist/` создаётся заново при сборке. Перед `npm start`, `npm test` и сборкой каждого дистрибутива TypeScript компилируется автоматически.
 
 | Команда из корня проекта | Результат |
 |---|---|
-| `npm start` | Запускает общий интерфейс Electron из исходников. На Linux открывается сторона проекта, на Mac и Windows — сторона Codex. |
+| `npm run typecheck` | Проверяет типы приложения и интерфейса без записи файлов в `dist/`. |
+| `npm run build` | Пересобирает `dist/` из `src/` и копирует HTML и CSS. Для проверки кода создавать дистрибутив не нужно. |
+| `npm start` | Запускает Electron. На Linux открывается сторона проекта, на Mac и Windows — сторона Codex. |
 | `npm run dist:mac -- --arm64` | DMG для Apple Silicon. |
 | `npm run dist:mac -- --x64` | DMG для Intel Mac. |
 | `npm run dist:win` | Установщик NSIS для Windows x64. |
@@ -86,11 +106,18 @@ chmod +x Buffer512-linux-x86_64.AppImage
 
 ### Проверки
 
+Для полного прогона нужны Bash и Python 3. Выполни `npm test` из корня репозитория. Если запускаешь отдельный тест напрямую через Node.js, сначала обнови `dist/`. Так можно проверить только индекс проекта.
+
+```sh
+npm run build
+node --test tests/project/project-index-test.cjs
+```
+
 | Команда | Что проверяет |
 |---|---|
 | `npm test` | Запускает `scripts/test.sh`. Проверяет протокол, калибровку, обновления, доступ к проекту, MCP, обработку отказов и отмену. Включает сквозной тест ниже. |
 | `node scripts/test-mcp-stdio.cjs` | Два процесса с тестовым буфером. Проверяет связь, предпросмотр, снимок, журнал, разовые запросы, сверку кода, индекс, кэш, передачу различий, пакет запросов, память проекта, контрольную точку, откат и подготовку файла к коммиту. |
-| `node work/package-test.cjs` | Проверяет приложение из готового DMG на Mac. |
+| `node tests/packaging/package-test.cjs` | Проверяет готовый DMG для архитектуры текущего Mac. Для явного выбора укажи перед командой `MAC_ARCH=arm64` или `MAC_ARCH=x86_64`. |
 | `scripts/test-binary.sh` | Извлекает готовый AppImage, проверяет зависимости, контрольные суммы и запускает проверку интерфейса и LLVM в Xvfb. Требуются Xvfb, xauth и поддержка пользовательских пространств имён Linux. |
 | `scripts/test-binary.sh --runtime-only` | Проверяет зависимости, среду выполнения Electron и инструменты LLVM из AppImage без запуска графического интерфейса. |
 | `scripts/test-focal.sh` | Запускает проверку среды выполнения и LLVM в контейнере Ubuntu 20.04 с glibc 2.31. Для этого теста нужен Docker. |
