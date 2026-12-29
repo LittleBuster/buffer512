@@ -218,4 +218,4 @@ async function calibrate(io,platform,progress,options={}){
     throw e;
   }
 }
-module.exports={calibrate,MAX};
+module.exports={calibrate,MAX,patterned};
